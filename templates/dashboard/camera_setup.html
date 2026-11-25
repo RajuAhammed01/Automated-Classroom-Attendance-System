@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+
+{% block title %}Camera & Hardware Setup | Smart Checkpoint Attendance{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-800">
+        <div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-white flex items-center gap-3">
+                Classroom Hardware & Camera Configuration
+            </h1>
+            <p class="text-sm text-slate-400 mt-1">
+                Optimized setup guide for TP-Link Tapo C210 / C232 Wi-Fi IP cameras and edge processing laptops.
+            </p>
+        </div>
+        <div class="flex items-center gap-2">
+            <span class="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-xs font-semibold">
+                Budget Target: ~৳2,500–৳3,000
+            </span>
+        </div>
+    </div>
+
+    <!-- Hardware Prototype Spec Card -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5">
+            <div class="w-10 h-10 rounded-xl bg-cyan-500/10 text-cyan-400 flex items-center justify-center mb-3">
+                <i data-lucide="camera" class="w-5 h-5"></i>
+            </div>
+            <h3 class="font-bold text-white text-base">Classroom IP Camera</h3>
+            <p class="text-xs text-slate-400 mt-1">TP-Link Tapo C210 (3MP/2K) or C232 (5MP)</p>
+            <div class="text-[11px] text-emerald-400 font-mono mt-3">High-res RTSP Stream over Wi-Fi</div>
+        </div>
+
+        <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5">
+            <div class="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center mb-3">
+                <i data-lucide="cpu" class="w-5 h-5"></i>
+            </div>
+            <h3 class="font-bold text-white text-base">Processing Unit</h3>
+            <p class="text-xs text-slate-400 mt-1">Standard Laptop or Local Edge PC (CPU)</p>
+            <div class="text-[11px] text-emerald-400 font-mono mt-3">99% Less Compute (Burst Only)</div>
+        </div>
+
+        <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5">
+            <div class="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center mb-3">
+                <i data-lucide="wifi" class="w-5 h-5"></i>
+            </div>
+            <h3 class="font-bold text-white text-base">Network Layer</h3>
+            <p class="text-xs text-slate-400 mt-1">Local Wi-Fi Router or Mobile 4G/5G Hotspot</p>
+            <div class="text-[11px] text-emerald-400 font-mono mt-3">Zero Cloud Streaming Needed</div>
+        </div>
+
+        <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5">
+            <div class="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center mb-3">
+                <i data-lucide="maximize" class="w-5 h-5"></i>
+            </div>
+            <h3 class="font-bold text-white text-base">Mount & Position</h3>
+            <p class="text-xs text-slate-400 mt-1">Wall mount at 7–8 ft height, angled downward</p>
+            <div class="text-[11px] text-emerald-400 font-mono mt-3">Clear Line-of-Sight Across Rows</div>
+        </div>
+    </div>
+
+    <!-- Live Stream Tester & Tapo Guide Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+        <!-- Interactive Stream Connection Tester -->
+        <div class="bg-slate-800/50 border border-slate-700/60 rounded-2xl p-6 backdrop-blur-sm">
+            <h2 class="text-lg font-bold text-white flex items-center gap-2 mb-1">
+                <i data-lucide="play-circle" class="w-5 h-5 text-emerald-400"></i>
+                Live Camera Connection Tester
+            </h2>
+            <p class="text-xs text-slate-400 mb-5">
+                Verify RTSP stream connectivity to your classroom Tapo camera or local webcam.
+            </p>
+
+            <form id="camera-test-form" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Camera Stream Source</label>
+                    <input type="text" id="test-camera-source" value="rtsp://admin:tapo123@192.168.1.100:554/stream1" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500" placeholder="rtsp://user:pass@ip:554/stream1 or 0 (for webcam)">
+                    <div class="flex items-center gap-2 mt-2">
+                        <span class="text-[11px] text-slate-400">Quick Presets:</span>
+                        <button type="button" onclick="document.getElementById('test-camera-source').value='0'" class="text-[11px] text-emerald-400 hover:underline">Webcam (0)</button>
+                        <button type="button" onclick="document.getElementById('test-camera-source').value='MOCK'" class="text-[11px] text-emerald-400 hover:underline">Classroom Simulator</button>
+                        <button type="button" onclick="document.getElementById('test-camera-source').value='rtsp://admin:tapo123@192.168.1.100:554/stream1'" class="text-[11px] text-emerald-400 hover:underline">Tapo Stream 1</button>
+                    </div>
+                </div>
+
+                <div class="pt-2">
+                    <button type="submit" id="test-btn" class="w-full px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs tracking-wide transition-all shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2">
+                        <i data-lucide="network" class="w-4 h-4"></i> Test Camera Stream Connection
+                    </button>
+                </div>
+            </form>
+
+            <div id="test-result-box" class="hidden mt-4 p-4 rounded-xl border text-xs">
+                <div class="font-bold flex items-center gap-2" id="test-result-title"></div>
+                <div class="mt-1 text-slate-300" id="test-result-msg"></div>
+            </div>
+        </div>
+
+        <!-- Tapo C210 / C232 Step-by-Step Configuration Guide -->
+        <div class="bg-slate-800/50 border border-slate-700/60 rounded-2xl p-6 backdrop-blur-sm">
+            <h2 class="text-lg font-bold text-white flex items-center gap-2 mb-1">
+                <i data-lucide="book-marked" class="w-5 h-5 text-emerald-400"></i>
+                TP-Link Tapo C210 / C232 Setup Steps
+            </h2>
+            <p class="text-xs text-slate-400 mb-4">
+                Follow these 4 simple steps to enable RTSP streaming on your Tapo camera:
+            </p>
+
+            <ol class="space-y-3 text-xs text-slate-300">
+                <li class="flex items-start gap-3 p-3 rounded-xl bg-slate-900/60 border border-slate-700/60">
+                    <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center flex-shrink-0 text-[11px]">1</span>
+                    <div>
+                        <strong class="text-white">Enable Camera Account:</strong>
+                        Open the Tapo mobile app &rarr; Camera Settings &rarr; <span class="text-emerald-400 font-mono">Advanced Settings</span> &rarr; <span class="text-emerald-400 font-mono">Camera Account</span>. Create a username and password (e.g. <span class="font-mono">admin</span> / <span class="font-mono">tapo123</span>).
+                    </div>
+                </li>
+
+                <li class="flex items-start gap-3 p-3 rounded-xl bg-slate-900/60 border border-slate-700/60">
+                    <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center flex-shrink-0 text-[11px]">2</span>
+                    <div>
+                        <strong class="text-white">Locate Camera IP Address:</strong>
+                        In Tapo app, tap Device Info to find the local IP (e.g., <span class="text-cyan-400 font-mono">192.168.1.100</span>). In your Wi-Fi router, set DHCP address reservation so this IP never changes.
+                    </div>
+                </li>
+
+                <li class="flex items-start gap-3 p-3 rounded-xl bg-slate-900/60 border border-slate-700/60">
+                    <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center flex-shrink-0 text-[11px]">3</span>
+                    <div>
+                        <strong class="text-white">Configure RTSP URL in System:</strong>
+                        High-Definition (3MP/5MP): <code class="text-emerald-400 font-mono block mt-1 bg-slate-950 p-1.5 rounded">rtsp://admin:tapo123@192.168.1.100:554/stream1</code>
+                        Standard Definition (720p): <code class="text-slate-400 font-mono block mt-1 bg-slate-950 p-1.5 rounded">rtsp://admin:tapo123@192.168.1.100:554/stream2</code>
+                    </div>
+                </li>
+
+                <li class="flex items-start gap-3 p-3 rounded-xl bg-slate-900/60 border border-slate-700/60">
+                    <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center flex-shrink-0 text-[11px]">4</span>
+                    <div>
+                        <strong class="text-white">Physical Classroom Placement:</strong>
+                        Mount the camera on the front wall above the whiteboard at approximately 7 to 8 feet height. Angle the lens slightly downward (~15&deg;) so faces across all classroom rows remain unobstructed.
+                    </div>
+                </li>
+            </ol>
+        </div>
+
+    </div>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    document.getElementById('camera-test-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const source = document.getElementById('test-camera-source').value;
+        const btn = document.getElementById('test-btn');
+        const box = document.getElementById('test-result-box');
+        const title = document.getElementById('test-result-title');
+        const msg = document.getElementById('test-result-msg');
+
+        btn.disabled = true;
+        btn.innerHTML = `<span class="animate-spin inline-block mr-1">⌛</span> Testing Connection...`;
+        box.classList.add('hidden');
+
+        try {
+            const resp = await fetch('/api/camera/test/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({camera_source: source})
+            });
+            const data = await resp.json();
+
+            box.classList.remove('hidden');
+            if (data.success) {
+                box.className = 'mt-4 p-4 rounded-xl border bg-emerald-950/30 border-emerald-500/40 text-emerald-200 text-xs';
+                title.innerHTML = `<i data-lucide="check-circle" class="w-4 h-4 text-emerald-400"></i> Connection Successful!`;
+                msg.innerText = data.message;
+            } else {
+                box.className = 'mt-4 p-4 rounded-xl border bg-red-950/30 border-red-500/40 text-red-200 text-xs';
+                title.innerHTML = `<i data-lucide="alert-circle" class="w-4 h-4 text-red-400"></i> Connection Failed`;
+                msg.innerText = data.message;
+            }
+            lucide.createIcons();
+        } catch (err) {
+            box.classList.remove('hidden');
+            box.className = 'mt-4 p-4 rounded-xl border bg-red-950/30 border-red-500/40 text-red-200 text-xs';
+            title.innerHTML = `<i data-lucide="alert-circle" class="w-4 h-4 text-red-400"></i> Network Error`;
+            msg.innerText = err.message;
+            lucide.createIcons();
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = `<i data-lucide="network" class="w-4 h-4"></i> Test Camera Stream Connection`;
+            lucide.createIcons();
+        }
+    });
+</script>
+{% endblock %}

@@ -1,0 +1,173 @@
+[
+  {
+    "id": "221014036",
+    "name": "Jonaid Momen Dhrubo",
+    "email": "dhrubo.221014036@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "221014036.jpg",
+    "named_photo_file": "221014036_Jonaid_Momen_Dhrubo.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/221014036 - Jonaid Momen Dhrubo.jpg"
+  },
+  {
+    "id": "223014147",
+    "name": "Md. Sabbir Hossain",
+    "email": "sabbir.223014147@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "223014147.jpg",
+    "named_photo_file": "223014147_Md_Sabbir_Hossain.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/223014147 - Md. Sabbir Hossain.jpg"
+  },
+  {
+    "id": "223014186",
+    "name": "Tasphia Islam",
+    "email": "tasphia.223014186@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "223014186.jpg",
+    "named_photo_file": "223014186_Tasphia_Islam.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/223014186 - Tasphia Islam.jpg"
+  },
+  {
+    "id": "231014002",
+    "name": "Saykot Biswas Shawon",
+    "email": "saykot.231014002@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "231014002.jpg",
+    "named_photo_file": "231014002_Saykot_Biswas_Shawon.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/231014002 - Saykot Biswas Shawon.jpg"
+  },
+  {
+    "id": "232014093",
+    "name": "Mahir Shafkat Labib",
+    "email": "mahir.232014093@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "232014093.jpg",
+    "named_photo_file": "232014093_Mahir_Shafkat_Labib.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/232014093 - Mahir Shafkat Labib.jpg"
+  },
+  {
+    "id": "233014179",
+    "name": "Rumman Hasan",
+    "email": "rumman.233014179@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "233014179.jpg",
+    "named_photo_file": "233014179_Rumman_Hasan.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/233014179 - Rumman Hasan.jpg"
+  },
+  {
+    "id": "233014255",
+    "name": "Mohammad Morshed Tanim",
+    "email": "tanim.233014255@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "233014255.jpg",
+    "named_photo_file": "233014255_Mohammad_Morshed_Tanim.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/233014255 - Mohammad Morshed Tanim.jpg"
+  },
+  {
+    "id": "241014123",
+    "name": "Sinan Ullah Tahsin",
+    "email": "sinan.241014123@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "241014123.jpg",
+    "named_photo_file": "241014123_Sinan_Ullah_Tahsin.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/241014123 - Sinan Ullah Tahsin.jpg"
+  },
+  {
+    "id": "242014001",
+    "name": "Jannatul Ferdous Lamia",
+    "email": "lamia.242014001@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014001.jpg",
+    "named_photo_file": "242014001_Jannatul_Ferdous_Lamia.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014001 - Jannatul Ferdous Lamia.jpg"
+  },
+  {
+    "id": "242014016",
+    "name": "Rimjhim Rahaman",
+    "email": "rimjhim.242014016@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014016.jpg",
+    "named_photo_file": "242014016_Rimjhim_Rahaman.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014016 - Rimjhim Rahaman.jpg"
+  },
+  {
+    "id": "242014059",
+    "name": "Md. Niyamul Hasan",
+    "email": "niyamul.242014059@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014059.jpg",
+    "named_photo_file": "242014059_Md_Niyamul_Hasan.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014059 - Md. Niyamul Hasan.jpg"
+  },
+  {
+    "id": "242014063",
+    "name": "Nazmus Sakib",
+    "email": "sakib.242014063@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014063.jpg",
+    "named_photo_file": "242014063_Nazmus_Sakib.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014063 - Nazmus Sakib.jpg"
+  },
+  {
+    "id": "242014064",
+    "name": "Sithi Saha",
+    "email": "sithi.242014064@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014064.jpg",
+    "named_photo_file": "242014064_Sithi_Saha.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014064 - Sithi Saha.jpg"
+  },
+  {
+    "id": "242014065",
+    "name": "S.R.M Tanzil Ahmed",
+    "email": "tanzil.242014065@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014065.jpg",
+    "named_photo_file": "242014065_SRM_Tanzil_Ahmed.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014065 - S.R.M Tanzil Ahmed.jpg"
+  },
+  {
+    "id": "242014131",
+    "name": "Raju Ahammed",
+    "email": "raju.242014131@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014131.jpg",
+    "named_photo_file": "242014131_Raju_Ahammed.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014131 - Raju Ahammed.jpg"
+  },
+  {
+    "id": "242014181",
+    "name": "Adnan Abid",
+    "email": "adnan.242014181@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014181.jpg",
+    "named_photo_file": "242014181_Adnan_Abid.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014181 - Adnan Abid.jpg"
+  },
+  {
+    "id": "242014190",
+    "name": "Shaishab Saha",
+    "email": "shaishab.242014190@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "242014190.jpg",
+    "named_photo_file": "242014190_Shaishab_Saha.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/242014190 - Shaishab Saha.jpg"
+  },
+  {
+    "id": "243014100",
+    "name": "Md. Tarif Al Tuhabeen Taran",
+    "email": "tarif.243014100@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "243014100.jpg",
+    "named_photo_file": "243014100_Md_Tarif_Al_Tuhabeen_Taran.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/243014100 - Md. Tarif Al Tuhabeen Taran.jpg"
+  },
+  {
+    "id": "243014126",
+    "name": "Ratri Saha",
+    "email": "ratri.243014126@gmail.com",
+    "department": "Computer Science & Engineering",
+    "photo_file": "243014126.jpg",
+    "named_photo_file": "243014126_Ratri_Saha.jpg",
+    "annotated_photo_path": "dataset/students_with_id_name/243014126 - Ratri Saha.jpg"
+  }
+]

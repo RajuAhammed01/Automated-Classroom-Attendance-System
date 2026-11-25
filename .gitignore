@@ -1,0 +1,61 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE and Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Operating System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Django runtime database & local settings
+*.sqlite3
+*.sqlite3-journal
+local_settings.py
+*.log
+
+# Dynamic runtime burst captures and temporary snapshots
+media/burst_pictures/*
+!media/burst_pictures/.gitkeep
+media/live_bursts/*
+!media/live_bursts/.gitkeep
+media/checkpoints/snapshots/*
+!media/checkpoints/snapshots/.gitkeep
+media/incoming_student_photos/*
+!media/incoming_student_photos/.gitkeep

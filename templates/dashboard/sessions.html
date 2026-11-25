@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+
+{% block title %}Class Sessions | Smart Checkpoint Attendance{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-800">
+        <div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-white flex items-center gap-3">
+                Class Sessions & Timetable
+            </h1>
+            <p class="text-sm text-slate-400 mt-1">
+                Configure classroom capture schedules, checkpoint times, and monitor active classes.
+            </p>
+        </div>
+        <button onclick="document.getElementById('new-session-modal').classList.remove('hidden')" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-semibold shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-2 self-start sm:self-auto">
+            <i data-lucide="plus-circle" class="w-5 h-5"></i>
+            Schedule New Session
+        </button>
+    </div>
+
+    <!-- Sessions Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        {% for session in sessions %}
+        <div class="bg-slate-800/60 border border-slate-700/60 hover:border-slate-600 rounded-2xl p-5 shadow-lg backdrop-blur-sm flex flex-col justify-between transition-all">
+            <div>
+                <div class="flex items-center justify-between">
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-slate-900 border border-slate-700 text-emerald-400">
+                        {{ session.course.code }}
+                    </span>
+                    {% if session.status == 'IN_PROGRESS' %}
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> Live
+                    </span>
+                    {% elif session.status == 'COMPLETED' %}
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-700 text-slate-300">
+                        Completed
+                    </span>
+                    {% else %}
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-500/10 text-blue-400">
+                        Scheduled
+                    </span>
+                    {% endif %}
+                </div>
+
+                <h3 class="text-lg font-bold text-white mt-3 line-clamp-1">{{ session.course.title }}</h3>
+                <div class="text-xs text-slate-400 mt-1 flex items-center gap-2">
+                    <span><i data-lucide="map-pin" class="w-3.5 h-3.5 inline mr-0.5"></i>{{ session.room }}</span>
+                    <span>•</span>
+                    <span><i data-lucide="calendar" class="w-3.5 h-3.5 inline mr-0.5"></i>{{ session.start_time|date:"M d, H:i" }}</span>
+                </div>
+
+                <div class="mt-4 pt-4 border-t border-slate-700/60 space-y-2 text-xs">
+                    <div class="flex items-center justify-between text-slate-300">
+                        <span class="text-slate-400">Capture Minutes:</span>
+                        <span class="font-mono font-bold text-emerald-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-700">
+                            {{ session.checkpoint_minutes }}
+                        </span>
+                    </div>
+                    <div class="flex items-center justify-between text-slate-300">
+                        <span class="text-slate-400">Camera Source:</span>
+                        <span class="text-slate-200 font-medium">{{ session.camera_type }}</span>
+                    </div>
+                    <div class="flex items-center justify-between text-slate-300">
+                        <span class="text-slate-400">Enrolled Students:</span>
+                        <span class="font-bold text-white">{{ session.course.students.count }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-5 pt-3 border-t border-slate-700/60 flex items-center justify-between gap-2">
+                <a href="/api/sessions/{{ session.id }}/export-csv/" class="p-2 rounded-xl bg-slate-900/60 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors" title="Export CSV Report">
+                    <i data-lucide="download" class="w-4 h-4"></i>
+                </a>
+                <a href="{% url 'session_detail' session.id %}" class="flex-grow text-center px-4 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-600 text-white font-semibold text-xs tracking-wide transition-all shadow-md shadow-emerald-600/20">
+                    Open Session Dashboard &rarr;
+                </a>
+            </div>
+        </div>
+        {% empty %}
+        <div class="col-span-3 text-center py-16 bg-slate-800/30 rounded-2xl border border-slate-700/60 p-8">
+            <i data-lucide="clock" class="w-12 h-12 text-slate-600 mx-auto mb-3"></i>
+            <h3 class="text-lg font-bold text-white">No Class Sessions Yet</h3>
+            <p class="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+                Schedule a class session to begin automated 3-checkpoint attendance verification.
+            </p>
+        </div>
+        {% endfor %}
+    </div>
+
+</div>
+
+<!-- Schedule Session Modal Included -->
+<div id="new-session-modal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center hidden p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl relative">
+        <button onclick="document.getElementById('new-session-modal').classList.add('hidden')" class="absolute top-5 right-5 text-slate-400 hover:text-white">
+            <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+
+        <h3 class="text-xl font-bold text-white flex items-center gap-2">
+            <i data-lucide="video" class="w-5 h-5 text-emerald-400"></i>
+            Schedule Class Session
+        </h3>
+        <p class="text-xs text-slate-400 mt-1">Set checkpoint timing and camera connection.</p>
+
+        <form id="create-session-form" class="mt-5 space-y-4">
+            <div>
+                <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Course</label>
+                <select id="modal-course" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500" required>
+                    {% for c in courses %}
+                    <option value="{{ c.id }}">{{ c.code }} - {{ c.title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Room Number</label>
+                    <input type="text" id="modal-room" value="Room 402" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500" required>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Class Duration (min)</label>
+                    <input type="number" id="modal-duration" value="80" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500" required>
+                </div>
+            </div>
+
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <label class="text-xs font-semibold uppercase text-slate-400">Capture Checkpoints (Minutes)</label>
+                    <span class="text-[11px] text-emerald-400 font-medium">Teacher Customizable</span>
+                </div>
+                <input type="text" id="modal-checkpoints" value="25,50,65" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500" required>
+                <p class="text-[11px] text-slate-400 mt-1">Default: 25,50,65 (or customize e.g. 15,40,70)</p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Camera Stream</label>
+                    <select id="modal-camera-type" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+                        <option value="MOCK" selected>Classroom Simulator</option>
+                        <option value="WEBCAM">USB / Laptop Webcam</option>
+                        <option value="RTSP">Tapo C210/C232 RTSP</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Burst Duration (sec)</label>
+                    <input type="number" id="modal-burst-duration" value="5" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+                </div>
+            </div>
+
+            <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-700/60">
+                <button type="button" onclick="document.getElementById('new-session-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl text-slate-400 hover:text-white text-sm font-medium">
+                    Cancel
+                </button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm shadow-lg shadow-emerald-600/30 transition-all flex items-center gap-2">
+                    <i data-lucide="check" class="w-4 h-4"></i> Create & Launch Session
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    document.getElementById('create-session-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const courseId = document.getElementById('modal-course').value;
+        const room = document.getElementById('modal-room').value;
+        const duration = parseInt(document.getElementById('modal-duration').value);
+        const checkpoints = document.getElementById('modal-checkpoints').value;
+        const cameraType = document.getElementById('modal-camera-type').value;
+        const burstDuration = parseInt(document.getElementById('modal-burst-duration').value);
+
+        const sessionCode = `SESS-${Date.now().toString().slice(-6)}`;
+
+        try {
+            const resp = await fetch('/api/sessions/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    course: courseId,
+                    session_code: sessionCode,
+                    room: room,
+                    duration_minutes: duration,
+                    checkpoint_minutes: checkpoints,
+                    camera_type: cameraType,
+                    burst_duration_seconds: burstDuration,
+                    status: 'IN_PROGRESS'
+                })
+            });
+
+            if (resp.ok) {
+                const data = await resp.json();
+                showToast("Session scheduled and started!", "success");
+                setTimeout(() => window.location.href = `/sessions/${data.id}/`, 800);
+            } else {
+                const err = await resp.json();
+                showToast("Error creating session: " + JSON.stringify(err), "error");
+            }
+        } catch (err) {
+            showToast("Network error: " + err.message, "error");
+        }
+    });
+</script>
+{% endblock %}
