@@ -50,6 +50,106 @@ class Student(models.Model):
             logger.error(f"Error extracting embedding for {self.student_id}: {e}", exc_info=True)
             return False
 
+    def get_all_embeddings(self):
+        """
+        Returns all valid 128D mathematical embeddings for this student.
+        Combines the primary profile embedding (if present) with all valid extra angle samples.
+        Guarantees zero data loss for existing students while empowering multi-image matching.
+        """
+        embeddings = []
+        if isinstance(self.face_embedding, list) and len(self.face_embedding) == 128:
+            embeddings.append(self.face_embedding)
+
+        for sample in self.face_samples.filter(is_valid=True):
+            if isinstance(sample.face_embedding, list) and len(sample.face_embedding) == 128:
+                embeddings.append(sample.face_embedding)
+
+        return embeddings
+
+    @property
+    def total_sample_count(self):
+        """
+        Returns total number of active facial reference embeddings for this student.
+        """
+        count = 1 if (isinstance(self.face_embedding, list) and len(self.face_embedding) == 128) else 0
+        count += self.face_samples.filter(is_valid=True).count()
+        return count
+
+    def add_face_sample(self, image_file, angle_label='OTHER'):
+        """
+        Validates quality (detection, face size, sharpness) and extracts SFace 128D embedding.
+        If accepted, saves a new StudentFaceSample linked to this student.
+        Returns (success: bool, sample: Optional[StudentFaceSample], error_msg: Optional[str]).
+        """
+        from .ai_engine import face_engine
+        
+        # Create tentative model instance
+        sample = StudentFaceSample(
+            student=self,
+            photo=image_file,
+            angle_label=angle_label
+        )
+        sample.save()
+
+        # Run extraction & quality verification
+        photo_path = sample.photo.path
+        result = face_engine.extract_enrollment_embedding_from_path(photo_path)
+
+        if not result['success']:
+            error_reason = result['error']
+            logger.warning(f"Face sample rejected for {self.student_id}: {error_reason}")
+            # Delete rejected file and record
+            try:
+                if os.path.exists(photo_path):
+                    os.remove(photo_path)
+            except Exception:
+                pass
+            sample.delete()
+            return False, None, error_reason
+
+        # Quality passed: store extraction metrics
+        sample.face_embedding = result['embedding']
+        sample.face_width = result['bbox'][2]
+        sample.face_height = result['bbox'][3]
+        sample.sharpness_score = result['sharpness']
+        sample.detection_confidence = result['confidence']
+        sample.is_valid = True
+        sample.save()
+        logger.info(f"Enrolled sample #{sample.id} ({angle_label}) for {self.student_id} (sharpness: {sample.sharpness_score:.1f})")
+        return True, sample, None
+
+
+class StudentFaceSample(models.Model):
+    """
+    Stores supplementary facial enrollment photos and 128D embeddings for multi-angle / multi-lighting matching.
+    Allows 3-5 reference angles per student while keeping primary student photo intact.
+    """
+    ANGLE_CHOICES = [
+        ('FRONTAL', 'Frontal View'),
+        ('LEFT', 'Left Angle (~30°)'),
+        ('RIGHT', 'Right Angle (~30°)'),
+        ('TILT', 'Tilted / Pitch Angle'),
+        ('LIGHTING', 'Alternate Lighting'),
+        ('OTHER', 'Other Angle / Pose'),
+    ]
+
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='face_samples')
+    photo = models.ImageField(upload_to='students/photos/samples/', help_text="Multi-angle facial reference image")
+    face_embedding = models.JSONField(default=list, blank=True, help_text="128D unit vector for this sample")
+    angle_label = models.CharField(max_length=20, choices=ANGLE_CHOICES, default='OTHER')
+    face_width = models.IntegerField(default=0)
+    face_height = models.IntegerField(default=0)
+    sharpness_score = models.FloatField(default=0.0, help_text="Laplacian blur variance score")
+    detection_confidence = models.FloatField(default=0.0)
+    is_valid = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f"{self.student.student_id} Sample ({self.get_angle_label_display()}) - #{self.id}"
+
 
 class Course(models.Model):
     """

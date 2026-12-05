@@ -65,7 +65,7 @@ def students_list(request):
     """
     Student dataset registration and embedding management.
     """
-    students = Student.objects.all().order_by('-registered_at')
+    students = Student.objects.all().prefetch_related('face_samples').order_by('-registered_at')
     courses = Course.objects.all()
     return render(request, 'dashboard/students.html', {'students': students, 'courses': courses})
 

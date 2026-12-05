@@ -1,16 +1,36 @@
 from rest_framework import serializers
-from .models import Student, Course, ClassSession, Checkpoint, CheckpointDetection, AttendanceRecord, CameraConfig
+from .models import Student, StudentFaceSample, Course, ClassSession, Checkpoint, CheckpointDetection, AttendanceRecord, CameraConfig
+
+class StudentFaceSampleSerializer(serializers.ModelSerializer):
+    photo_url = serializers.SerializerMethodField()
+    angle_display = serializers.CharField(source='get_angle_label_display', read_only=True)
+
+    class Meta:
+        model = StudentFaceSample
+        fields = [
+            'id', 'student', 'photo', 'photo_url', 'angle_label', 'angle_display',
+            'face_width', 'face_height', 'sharpness_score', 'detection_confidence',
+            'is_valid', 'created_at'
+        ]
+
+    def get_photo_url(self, obj):
+        if obj.photo:
+            return obj.photo.url
+        return None
+
 
 class StudentSerializer(serializers.ModelSerializer):
     has_embedding = serializers.SerializerMethodField()
     photo_url = serializers.SerializerMethodField()
+    total_samples = serializers.IntegerField(source='total_sample_count', read_only=True)
+    face_samples = StudentFaceSampleSerializer(many=True, read_only=True)
 
     class Meta:
         model = Student
         fields = [
             'id', 'student_id', 'name', 'email', 'roll_number',
             'department', 'photo', 'photo_url', 'has_embedding',
-            'is_active', 'registered_at'
+            'total_samples', 'face_samples', 'is_active', 'registered_at'
         ]
 
     def get_has_embedding(self, obj):

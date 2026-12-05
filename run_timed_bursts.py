@@ -75,14 +75,16 @@ def run_timed_camera_bursts(camera_source='0', camera_type='WEBCAM'):
         AttendanceRecord.objects.get_or_create(session=session, student=st, defaults={'final_status': 'ABSENT'})
 
     # Prepare enrolled students dataset for AI matching
-    enrolled_students = course.students.filter(is_active=True)
+    enrolled_students = course.students.filter(is_active=True).prefetch_related('face_samples')
     students_dataset = []
     for s in enrolled_students:
-        if s.face_embedding:
+        all_embs = s.get_all_embeddings()
+        if all_embs:
             students_dataset.append({
                 'student_id': s.student_id,
                 'name': s.name,
                 'embedding': s.face_embedding,
+                'embeddings': all_embs,
                 'student_obj': s
             })
 
@@ -158,11 +160,13 @@ def run_timed_camera_bursts(camera_source='0', camera_type='WEBCAM'):
         print(f"[*] Saved all {len(saved_frame_paths)} individual frames from 5s burst to: media/burst_pictures/checkpoint_{step}_{lbl}_5s_frames/")
 
         # AI Detection & Recognition
-        threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.60)
+        threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.45)
+        margin = getattr(settings, 'FACE_MATCH_MARGIN_THRESHOLD', 0.08)
         ai_res = face_engine.process_burst_frames(
             burst_frames=burst_frames,
             students_dataset=students_dataset,
-            similarity_threshold=threshold
+            similarity_threshold=threshold,
+            margin_threshold=margin
         )
 
         # Create informative top header banner on the 5s burst picture

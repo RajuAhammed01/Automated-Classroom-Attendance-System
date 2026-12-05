@@ -9,9 +9,9 @@ from rest_framework import status, views, viewsets
 from rest_framework.response import Response
 from rest_framework.decorators import action
 
-from .models import Student, Course, ClassSession, Checkpoint, AttendanceRecord, CameraConfig
+from .models import Student, StudentFaceSample, Course, ClassSession, Checkpoint, AttendanceRecord, CameraConfig
 from .serializers import (
-    StudentSerializer, StudentRegistrationSerializer,
+    StudentSerializer, StudentRegistrationSerializer, StudentFaceSampleSerializer,
     CourseSerializer, ClassSessionListSerializer,
     ClassSessionDetailSerializer, AttendanceRecordSerializer,
     CheckpointSerializer, CameraConfigSerializer
@@ -75,6 +75,79 @@ class StudentViewSet(viewsets.ModelViewSet):
             status=status.HTTP_400_BAD_REQUEST
         )
 
+    @action(detail=True, methods=['post'], url_path='add-face-sample')
+    def add_face_sample(self, request, pk=None):
+        """
+        Enrolls a supplementary facial reference photo (different angle or lighting) for the student.
+        Validates quality (detection, minimum face size, and Laplacian sharpness).
+        Rejects low-quality or blurry photos with clear human-readable error reasons.
+        """
+        student = self.get_object()
+        photo_file = request.FILES.get('photo')
+        angle_label = request.data.get('angle_label', 'OTHER')
+
+        if not photo_file and 'photo_base64' in request.data:
+            import base64
+            from django.core.files.base import ContentFile
+            b64_data = request.data['photo_base64']
+            if ',' in b64_data:
+                b64_data = b64_data.split(',', 1)[1]
+            try:
+                decoded = base64.b64decode(b64_data)
+                photo_file = ContentFile(decoded, name=f"{student.student_id}_{angle_label.lower()}.jpg")
+            except Exception as e:
+                return Response({'error': f'Invalid base64 image data: {e}'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not photo_file:
+            return Response({'error': 'No photo file provided.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        success, sample, error_msg = student.add_face_sample(photo_file, angle_label=angle_label)
+        if not success:
+            return Response({
+                'error': error_msg or 'Photo rejected by quality verification.',
+                'rejection_type': 'QUALITY_CHECK_FAILED'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            'status': 'Face angle sample enrolled successfully.',
+            'sample': StudentFaceSampleSerializer(sample).data,
+            'total_samples': student.total_sample_count
+        }, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['get'], url_path='face-samples')
+    def list_face_samples(self, request, pk=None):
+        """
+        Returns all registered face samples (primary photo + supplementary angles) for this student.
+        """
+        student = self.get_object()
+        samples = student.face_samples.all()
+        return Response({
+            'student_id': student.student_id,
+            'student_name': student.name,
+            'primary_photo_url': student.photo.url if student.photo else None,
+            'has_primary_embedding': bool(student.face_embedding and len(student.face_embedding) > 0),
+            'total_samples': student.total_sample_count,
+            'samples': StudentFaceSampleSerializer(samples, many=True).data
+        })
+
+    @action(detail=True, methods=['delete'], url_path=r'delete-sample/(?P<sample_id>\d+)')
+    def delete_sample(self, request, pk=None, sample_id=None):
+        """
+        Deletes a specific supplementary face angle sample.
+        """
+        student = self.get_object()
+        sample = get_object_or_404(StudentFaceSample, id=sample_id, student=student)
+        try:
+            if sample.photo and os.path.exists(sample.photo.path):
+                os.remove(sample.photo.path)
+        except Exception:
+            pass
+        sample.delete()
+        return Response({
+            'status': f'Sample #{sample_id} deleted successfully.',
+            'total_samples': student.total_sample_count
+        })
+
     @action(detail=False, methods=['post'], url_path='sync-photos')
     def sync_photos(self, request):
         from django.core.management import call_command
@@ -88,10 +161,10 @@ class StudentViewSet(viewsets.ModelViewSet):
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = 'attachment; filename="students_dataset.csv"'
         writer = csv.writer(response)
-        writer.writerow(['Student ID', 'Full Name', 'Gmail', 'Roll Number', 'Department', 'Has Face Embedding'])
+        writer.writerow(['Student ID', 'Full Name', 'Gmail', 'Roll Number', 'Department', 'Has Face Embedding', 'Enrolled Face Angles'])
         for s in Student.objects.all().order_by('student_id'):
             has_emb = bool(s.face_embedding and len(s.face_embedding) > 0)
-            writer.writerow([s.student_id, s.name, s.email, s.roll_number, s.department, 'Yes' if has_emb else 'No'])
+            writer.writerow([s.student_id, s.name, s.email, s.roll_number, s.department, 'Yes' if has_emb else 'No', s.total_sample_count])
         return response
 
 
@@ -335,11 +408,13 @@ class InstantCameraCaptureView(views.APIView):
                 })
 
         # Process with FaceEngine
-        threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.60)
+        threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.45)
+        margin = getattr(settings, 'FACE_MATCH_MARGIN_THRESHOLD', 0.08)
         ai_res = face_engine.process_burst_frames(
             burst_frames=frames,
             students_dataset=students_dataset,
-            similarity_threshold=threshold
+            similarity_threshold=threshold,
+            margin_threshold=margin
         )
 
         # Save only the single winning/best identifying picture; purge previous temporary pictures

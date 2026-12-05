@@ -1,0 +1,588 @@
+# End-to-End Hardware Implementation & Pin-to-Pin Connection Guide (`iml`)
+## Automated Classroom Attendance System — **ESP32-WROVER-DEV (with OV2640 Camera)**
+
+This document provides the **complete first-to-last, pin-to-pin wiring**, stripboard assembly, enclosure mounting, **production ESP32-WROVER-DEV firmware code**, and **Django backend integration** tailored specifically for your **ESP32-WROVER-DEV** camera board.
+
+---
+
+## 1. Hardware Checklist & ESP32-WROVER-DEV Differences
+ 
+| # | Component | Qty | Role in Hardware Unit |
+| :-: | :--- | :-: | :--- |
+| 1 | **ESP32-WROVER-DEV Board (with OV2640 Camera)** | 1 | Main dual-core Wi-Fi MCU + 4MB/8MB PSRAM + 2MP OV2640 sensor + **built-in USB programmer** |
+| 2 | **5V 2.0A Micro-USB Power Adapter** | 1 | Plugs **directly** into the ESP32-WROVER-DEV USB port (regulated 5V DC power) |
+| 3 | **Enclosure Project Box (ABS/Acrylic Case)** | 1 | Protective housing for board, stripboard, and camera lens |
+| 4 | **Mounting Swivel Bracket (Tripod/Wall Mount)** | 1 | Aims camera across classroom student desks |
+| 5 | **Jumper Wires & Stripboard/Veroboard** | 1 set | Clean soldered peripheral hub board + female/male interconnects |
+| 6 | **30mm Big Arcade Push Button** | 1 | Physical instant-capture classroom attendance trigger |
+| 7 | **5V Active Piezo Buzzer** | 1 | Audible feedback chimes (ready, capture start, success, error) |
+| 8 | **100µF Electrolytic Filter Capacitor** | 1 | Stabilizes 5V power rail during Wi-Fi/camera current spikes |
+| 9 | **Status Indicator LEDs (1x Green, 1x Red)** | 2 | Visual state: Green = Ready, Red = Capturing / Error |
+| 10 | **Resistors: 1x 10kΩ, 2x 220Ω, 1x 100Ω** | 4 | Pull-up for button (`10kΩ`), LED limiters (`220Ω`), Buzzer limiter (`100Ω`) |
+
+> [!NOTE]
+> **Why you do NOT need an external ESP32-CAM-MB Shield:**
+> Unlike the smaller AI-Thinker ESP32-CAM, the **ESP32-WROVER-DEV** already includes an **onboard USB-to-UART bridge (CH340/CP2102)**, USB connector, auto-reset circuit, and `BOOT` / `RST` buttons directly on the board. An ESP32-CAM-MB shield does not physically fit the ESP32-WROVER-DEV and is not needed — simply keep it as a spare and connect your USB cable directly to the ESP32-WROVER-DEV!
+
+---
+
+## 2. ESP32-WROVER-DEV Pinout & Safe Peripheral GPIOs
+
+On the **ESP32-WROVER-DEV** (`CAMERA_MODEL_WROVER_KIT` / Freenove ESP32-WROVER CAM layout), the OV2640 camera and PSRAM use specific internal/header pins. Using any of those pins for buttons or LEDs will crash the camera.
+
+### Reserved Pins (DO NOT CONNECT EXTERNAL COMPONENTS HERE)
+* **OV2640 Camera Data & Control:** `GPIO 4` (Y2), `GPIO 5` (Y3), `GPIO 18` (Y4), `GPIO 19` (Y5), `GPIO 21` (XCLK), `GPIO 22` (PCLK), `GPIO 23` (HREF), `GPIO 25` (VSYNC), `GPIO 26` (SIOD), `GPIO 27` (SIOC), `GPIO 34` (Y8), `GPIO 35` (Y9), `GPIO 36` (Y6), `GPIO 39` (Y7).
+* **Internal PSRAM:** `GPIO 16` & `GPIO 17` (consumed internally by WROVER PSRAM).
+* **USB Serial Console:** `GPIO 1` (`TX0`) & `GPIO 3` (`RX0`).
+* **Onboard Blue Status LED / Boot:** `GPIO 2` & `GPIO 0` (leave free so firmware flashing and booting stay trouble-free).
+* **Critical Voltage Strapping Pin:** `GPIO 12` (`MTDI` — never pull high at boot; avoided completely below).
+
+### Safe Free GPIOs Assigned in This Build
+Because the ESP32-WROVER-DEV exposes clean non-camera GPIOs on its dual 20-pin headers, we avoid all flash-voltage strapping pins and camera pins:
+
+* **`GPIO 32` (`IO32`)** $\rightarrow$ **Green Status LED** (via `220Ω` resistor) — *100% safe, no strapping conflicts*
+* **`GPIO 33` (`IO33`)** $\rightarrow$ **Red Status LED** (via `220Ω` resistor) — *100% safe, no strapping conflicts*
+* **`GPIO 13` (`IO13`)** $\rightarrow$ **30mm Big Arcade Push Button** (Active LOW with `10kΩ` pull-up to `3V3`) — *100% safe*
+* **`GPIO 14` (`IO14`)** $\rightarrow$ **5V Active Piezo Buzzer** (via `100Ω` resistor) — *Safe digital output*
+
+> [!IMPORTANT]
+> **Critical Difference on `GPIO 4`:** On AI-Thinker boards, `GPIO 4` is a white flash LED. On **ESP32-WROVER-DEV**, **`GPIO 4` is Camera Data `Y2`**. Do **NOT** wire anything to `GPIO 4` and do **NOT** set it as an output in code.
+
+---
+
+## 3. Master Pin-to-Pin Wiring Table (First to Last)
+
+Look for the silkscreen labels (`5V`, `3V3`, `GND`, `IO32`, `IO33`, `IO13`, `IO14`) printed next to the two header rows on your **ESP32-WROVER-DEV** board, and wire in this exact order:
+
+| Step | Component | Component Terminal / Leg | Exact Pin on ESP32-WROVER-DEV | Intermediate Resistor / Note | Wire Color |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| **1** | **5V 2.0A Micro-USB Adapter** | Micro-USB / USB-C Cable | **Onboard USB Port** on ESP32-WROVER-DEV | Powers entire board + camera | USB Cable |
+| **2** | **100µF Electrolytic Capacitor** | **Long Leg (`+`)** | **`5V` Pin** *(labeled `5V` or `V5`)* | Anti-brownout filter | Red |
+| **2** | **100µF Electrolytic Capacitor** | **Short Leg (`-` / White Stripe)** | **`GND` Pin** | Anti-brownout filter | Black |
+| **3** | **10kΩ Resistor** *(Brown-Black-Orange)* | Lead A | **`3V3` Pin** | Pull-up supply | Red |
+| **3** | **10kΩ Resistor** *(Brown-Black-Orange)* | Lead B | **`IO13` (`GPIO 13`)** | Pull-up node | Yellow |
+| **3** | **30mm Big Arcade Push Button** | Microswitch Terminal 1 (`NO`) | **`IO13` (`GPIO 13`)** *(joined to 10kΩ Lead B)* | Active LOW trigger | Yellow |
+| **3** | **30mm Big Arcade Push Button** | Microswitch Terminal 2 (`COM`) | **`GND` Pin** | Pulls IO13 to 0V when pressed | Black |
+| **4** | **Green Status LED** | **Long Leg (Anode `+`)** | **220Ω Resistor #1** *(Red-Red-Brown)* Lead A | Current limiter | Green |
+| **4** | **220Ω Resistor #1** | Lead B | **`IO32` (`GPIO 32`)** | Ready / Verified signal | Green |
+| **4** | **Green Status LED** | **Short Leg (Cathode `-` / Flat Side)** | **`GND` Pin** | Ground return | Black |
+| **5** | **Red Status LED** | **Long Leg (Anode `+`)** | **220Ω Resistor #2** *(Red-Red-Brown)* Lead A | Current limiter | Orange |
+| **5** | **220Ω Resistor #2** | Lead B | **`IO33` (`GPIO 33`)** | Capture Active / Alert signal | Orange |
+| **5** | **Red Status LED** | **Short Leg (Cathode `-` / Flat Side)** | **`GND` Pin** | Ground return | Black |
+| **6** | **5V Active Piezo Buzzer** | **Long Leg / `+` Marked Terminal** | **100Ω Resistor** *(Brown-Black-Brown)* Lead A | Current limiter | Blue |
+| **6** | **100Ω Resistor** | Lead B | **`IO14` (`GPIO 14`)** | Audio chime output | Blue |
+| **6** | **5V Active Piezo Buzzer** | **Short Leg (`-`)** | **`GND` Pin** | Ground return | Black |
+
+---
+
+## 4. Complete Pin-to-Pin Circuit Schematic
+
+```text
+  +========================================================================+
+  |   POWER INPUT: 5V 2.0A Adapter --> ESP32-WROVER-DEV Onboard USB Port   |
+  +========================================================================+
+           |                                                   |
+       [ 5V Pin ]                                          [ GND Pin ]
+           |                                                   |
+           +---------( + ) [ 100uF Capacitor ] ( - )-----------+
+                                                               |
+                                                        ===============
+                                                         COMMON GROUND
+                                                        ===============
+                                                               |
+     [ 3V3 Pin ]                                               |
+           |                                                   |
+       [ 10kΩ ]  (Brown-Black-Orange)                          |
+           |                                                   |
+           +-----> [ IO13 (GPIO 13) ]                          |
+           |                                                   |
+           +-----> [Term 1] ( 30mm Arcade Button ) [Term 2]----+
+                                                               |
+  [ IO32 (GPIO 32) ] ---> [ 220Ω #1 ] ---> (+ Anode) [Green LED] (-)->-+
+                                                               |
+  [ IO33 (GPIO 33) ] ---> [ 220Ω #2 ] ---> (+ Anode) [ Red LED ] (-)->-+
+                                                               |
+  [ IO14 (GPIO 14) ] ---> [  100Ω   ] ---> (+ Pin  ) [5V Buzzer] (-)->-+
+```
+
+---
+
+## 5. Stripboard & Enclosure Assembly (First to Last)
+
+### Step A: Wire the Stripboard / Veroboard Hub
+1. Cut a compact `5cm x 4cm` stripboard piece with horizontal copper tracks:
+   * **Track 1:** `5V` Rail $\rightarrow$ Female-to-Female jumper wire to ESP32-WROVER-DEV **`5V`** pin.
+   * **Track 2:** `3V3` Rail $\rightarrow$ Jumper wire to ESP32-WROVER-DEV **`3V3`** pin.
+   * **Track 3:** `GND` Common Ground Rail $\rightarrow$ Jumper wire to ESP32-WROVER-DEV **`GND`** pin.
+   * **Track 5:** `GPIO 13` node $\rightarrow$ Jumper wire to **`IO13`**.
+   * **Track 7:** `GPIO 32` node $\rightarrow$ Jumper wire to **`IO32`**.
+   * **Track 9:** `GPIO 33` node $\rightarrow$ Jumper wire to **`IO33`**.
+   * **Track 11:** `GPIO 14` node $\rightarrow$ Jumper wire to **`IO14`**.
+2. Solder the **100µF capacitor** across Track 1 (`5V` $\leftarrow$ long leg `+`) and Track 3 (`GND` $\leftarrow$ short striped leg `-`).
+3. Solder the **10kΩ resistor** between Track 2 (`3V3`) and Track 5 (`GPIO 13`).
+4. Solder **220Ω resistor #1** from Track 7 (`GPIO 32`) to an isolated stripboard pad, then solder the Green LED `+` wire to that pad and its `-` wire to Track 3 (`GND`).
+5. Solder **220Ω resistor #2** from Track 9 (`GPIO 33`) to an isolated pad, then solder the Red LED `+` wire to that pad and its `-` wire to Track 3 (`GND`).
+6. Solder the **100Ω resistor** from Track 11 (`GPIO 14`) to an isolated pad, then connect Buzzer `+` there and Buzzer `-` to Track 3 (`GND`).
+7. Run two 15–20cm jumper wires from Track 5 (`GPIO 13`) and Track 3 (`GND`) out to the **30mm Arcade Button** microswitch terminals.
+8. **Multimeter Continuity Check:** Before powering on, verify with a multimeter that `5V` and `GND` are NOT shorted, and `3V3` and `GND` are NOT shorted.
+
+### Step B: Enclosure Project Box & Swivel Mounting
+1. Drill a **`10mm` circular hole** on the front panel of the ABS/Acrylic project box for the OV2640 lens (remove any protective plastic film on the lens).
+2. Drill two **`5mm` holes** beside the lens for the Green and Red LEDs, plus three **`1.5mm` acoustic holes** directly in front of the buzzer.
+3. Drill a **`30mm` hole** on the top/front lid for the **Big Arcade Push Button** and fasten it from inside using its plastic retaining ring.
+4. Cut a slot in the side/bottom of the enclosure for the USB cable plugging into the **ESP32-WROVER-DEV** USB port.
+5. Attach the **Mounting Swivel Bracket** to the base/back of the box, mount it at ~2.2m height on the front classroom wall or tripod, and tilt ~16° downward toward student seating.
+
+---
+
+## 6. End-to-End ESP32-WROVER-DEV Firmware (`esp32_wrover_node.ino`)
+
+> [!IMPORTANT]
+> **How to Paste in Arduino IDE (Avoid `CameraWebServer` / `app_httpd.cpp` Linker Errors):**
+> In Arduino IDE, always click **File $\rightarrow$ New Sketch** (empty window), delete the default `setup()`/`loop()` text, and paste this code into that brand-new blank sketch. Do **not** paste into the `CameraWebServer` example folder (which contains an extra `app_httpd.cpp` tab). As an extra safeguard, the server handles below use unique `static scas_*` names so no symbol conflict can occur.
+
+### Key Features
+* Exact **ESP32-WROVER-DEV (`CAMERA_MODEL_WROVER_KIT`)** pin definitions (`Y2 = 4`, `XCLK = 21`, `PWDN = -1`).
+* **Concurrent Non-Blocking FreeRTOS Servers (`esp_http_server.h`)**:
+  * `http://<ESP32_IP>:81/stream` $\rightarrow$ Continuous MJPEG video stream read directly by Django's [CameraService](file:///e:/Automated%20Classroom%20Attendance%20System/attendance/camera_service.py) (`cv2.VideoCapture`).
+  * `http://<ESP32_IP>/capture` & `/status` $\rightarrow$ Instant JPEG preview for lens calibration and diagnostics on port `80`.
+* **Physical Arcade Button (`GPIO 13`)**: Triggers Django's `/api/camera/instant-capture/` endpoint via JSON `POST` (`{"camera_source": "http://<ESP32_IP>:81/stream"}`), allowing live attendance burst recognition with zero deadlock.
+
+```cpp
+/**
+ * ============================================================================
+ * Automated Classroom Attendance System - ESP32-WROVER-DEV Complete Firmware
+ * ============================================================================
+ * Board: ESP32-WROVER-DEV (OV2640 Camera + 4MB/8MB PSRAM + Onboard USB)
+ *
+ * Pin-to-Pin Peripherals:
+ *   - GPIO 13 : 30mm Arcade Push Button (Active LOW + 10kΩ pull-up to 3V3)
+ *   - GPIO 32 : Green Status LED (+ via 220Ω resistor to GPIO 32, - to GND)
+ *   - GPIO 33 : Red Status LED   (+ via 220Ω resistor to GPIO 33, - to GND)
+ *   - GPIO 14 : 5V Active Buzzer (+ via 100Ω resistor to GPIO 14, - to GND)
+ *   - Power   : 5V 2.0A Micro-USB + 100µF capacitor across 5V & GND
+ *
+ * Arduino IDE Upload Settings (Tools menu):
+ *   - Board            : "ESP32 Wrover Module"
+ *   - Upload Speed     : "921600" (or "115200" if upload fails)
+ *   - Flash Frequency  : "80MHz"
+ *   - Flash Mode       : "QIO"
+ *   - Partition Scheme : "Huge APP (3MB No OTA/1MB SPIFFS)"
+ *   - PSRAM            : "Enabled" (if shown in Tools menu)
+ * ============================================================================
+ */
+
+#include "esp_camera.h"
+#include "esp_http_server.h"
+#include "soc/soc.h"
+#include "soc/rtc_cntl_reg.h"
+#include <WiFi.h>
+#include <HTTPClient.h>
+
+// ============================================================================
+// 1. USER NETWORK & DJANGO SERVER CONFIGURATION
+// ============================================================================
+const char* WIFI_SSID     = "iQOO Neo6";
+const char* WIFI_PASSWORD = "00000000";
+
+// Your PC/Laptop running Django (`python manage.py runserver 0.0.0.0:8000`)
+// Run `ipconfig` in Windows PowerShell to get your IPv4 address
+const char* DJANGO_HOST   = "172.25.205.234";
+const int   DJANGO_PORT   = 8000;
+
+// ============================================================================
+// 2. HARDWARE PERIPHERAL PINS (ESP32-WROVER-DEV SAFE GPIOS)
+// ============================================================================
+#define PIN_BUTTON      13   // 30mm Arcade Button (10kΩ pull-up to 3V3, closes to GND)
+#define PIN_LED_GREEN   32   // Green LED (+ via 220Ω -> IO32, - -> GND)
+#define PIN_LED_RED     33   // Red LED   (+ via 220Ω -> IO33, - -> GND)
+#define PIN_BUZZER      14   // 5V Active Buzzer (+ via 100Ω -> IO14, - -> GND)
+#define PIN_ONBOARD_LED  2   // Onboard Blue LED on ESP32-WROVER-DEV
+
+// ============================================================================
+// 3. ESP32-WROVER-DEV OV2640 CAMERA PINS (CAMERA_MODEL_WROVER_KIT)
+//    WARNING: GPIO 4 is Y2 camera data here (DO NOT use as Flash LED!)
+// ============================================================================
+#define PWDN_GPIO_NUM    -1
+#define RESET_GPIO_NUM   -1
+#define XCLK_GPIO_NUM    21
+#define SIOD_GPIO_NUM    26
+#define SIOC_GPIO_NUM    27
+#define Y9_GPIO_NUM      35
+#define Y8_GPIO_NUM      34
+#define Y7_GPIO_NUM      39
+#define Y6_GPIO_NUM      36
+#define Y5_GPIO_NUM      19
+#define Y4_GPIO_NUM      18
+#define Y3_GPIO_NUM       5
+#define Y2_GPIO_NUM       4
+#define VSYNC_GPIO_NUM   25
+#define HREF_GPIO_NUM    23
+#define PCLK_GPIO_NUM    22
+
+// ============================================================================
+// 4. HTTP STREAM & SERVER HANDLES
+// ============================================================================
+#define PART_BOUNDARY "123456789000000000000987654321"
+static const char* _STREAM_CONTENT_TYPE = "multipart/x-mixed-replace;boundary=" PART_BOUNDARY;
+static const char* _STREAM_BOUNDARY     = "\r\n--" PART_BOUNDARY "\r\n";
+static const char* _STREAM_PART         = "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n";
+
+static httpd_handle_t scas_camera_httpd = NULL;  // Port 80: /capture, /status
+static httpd_handle_t scas_stream_httpd = NULL;  // Port 81: /stream
+
+// Button Debounce State
+unsigned long lastButtonPressMs = 0;
+const unsigned long DEBOUNCE_LOCKOUT_MS = 2000;
+bool lastPinState = HIGH;
+
+// ============================================================================
+// 5. AUDIO & LED INDICATOR HELPERS
+// ============================================================================
+void playBeep(int onMs, int offMs, int count) {
+  for (int i = 0; i < count; i++) {
+    digitalWrite(PIN_BUZZER, HIGH);
+    delay(onMs);
+    digitalWrite(PIN_BUZZER, LOW);
+    if (i < count - 1) {
+      delay(offMs);
+    }
+  }
+}
+
+void setLedState(bool greenOn, bool redOn) {
+  digitalWrite(PIN_LED_GREEN, greenOn ? HIGH : LOW);
+  digitalWrite(PIN_LED_RED,   redOn   ? HIGH : LOW);
+  digitalWrite(PIN_ONBOARD_LED, greenOn ? HIGH : LOW);
+}
+
+// ============================================================================
+// 6. PORT 80: SINGLE SNAPSHOT (/capture) FOR FOCUSING & TESTING
+// ============================================================================
+static esp_err_t capture_handler(httpd_req_t *req) {
+  setLedState(false, true);
+
+  camera_fb_t *fb = esp_camera_fb_get();
+  if (!fb) {
+    Serial.println("[ERR] /capture: Camera frame capture failed");
+    httpd_resp_send_500(req);
+    setLedState(true, false);
+    return ESP_FAIL;
+  }
+
+  httpd_resp_set_type(req, "image/jpeg");
+  httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=capture.jpg");
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+  esp_err_t res = httpd_resp_send(req, (const char *)fb->buf, fb->len);
+  esp_camera_fb_return(fb);
+
+  setLedState(true, false);
+  return res;
+}
+
+// ============================================================================
+// 7. PORT 80: STATUS JSON (/status)
+// ============================================================================
+static esp_err_t status_handler(httpd_req_t *req) {
+  String json = "{";
+  json += "\"board\":\"ESP32-WROVER-DEV\",";
+  json += "\"status\":\"online\",";
+  json += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
+  json += "\"stream_url\":\"http://" + WiFi.localIP().toString() + ":81/stream\",";
+  json += "\"capture_url\":\"http://" + WiFi.localIP().toString() + "/capture\",";
+  json += "\"psram_free\":" + String(ESP.getFreePsram()) + ",";
+  json += "\"rssi\":" + String(WiFi.RSSI());
+  json += "}";
+
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+  return httpd_resp_send(req, json.c_str(), json.length());
+}
+
+// ============================================================================
+// 8. PORT 81: CONTINUOUS MJPEG STREAM (/stream) FOR DJANGO OPENCV
+// ============================================================================
+static esp_err_t stream_handler(httpd_req_t *req) {
+  camera_fb_t *fb = NULL;
+  esp_err_t res = ESP_OK;
+  char part_buf[64];
+
+  Serial.println("[STREAM] Client connected (Django CameraService / Browser)");
+  setLedState(false, true); // Red LED ON during active stream/burst
+
+  res = httpd_resp_set_type(req, _STREAM_CONTENT_TYPE);
+  if (res != ESP_OK) {
+    setLedState(true, false);
+    return res;
+  }
+  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+
+  while (true) {
+    fb = esp_camera_fb_get();
+    if (!fb) {
+      Serial.println("[ERR] /stream: Frame capture failed");
+      res = ESP_FAIL;
+      break;
+    }
+
+    res = httpd_resp_send_chunk(req, _STREAM_BOUNDARY, strlen(_STREAM_BOUNDARY));
+    if (res == ESP_OK) {
+      size_t hlen = snprintf(part_buf, sizeof(part_buf), _STREAM_PART, fb->len);
+      res = httpd_resp_send_chunk(req, part_buf, hlen);
+    }
+    if (res == ESP_OK) {
+      res = httpd_resp_send_chunk(req, (const char *)fb->buf, fb->len);
+    }
+
+    esp_camera_fb_return(fb);
+    fb = NULL;
+
+    if (res != ESP_OK) {
+      break;
+    }
+    delay(50);
+  }
+
+  Serial.println("[STREAM] Client disconnected");
+  setLedState(true, false);
+  return res;
+}
+
+static void scas_startCameraServers() {
+  httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  config.server_port = 80;
+  config.ctrl_port   = 32768;
+
+  httpd_uri_t capture_uri = { .uri = "/capture", .method = HTTP_GET, .handler = capture_handler, .user_ctx = NULL };
+  httpd_uri_t status_uri  = { .uri = "/status",  .method = HTTP_GET, .handler = status_handler,  .user_ctx = NULL };
+
+  if (httpd_start(&scas_camera_httpd, &config) == ESP_OK) {
+    httpd_register_uri_handler(scas_camera_httpd, &capture_uri);
+    httpd_register_uri_handler(scas_camera_httpd, &status_uri);
+  }
+
+  httpd_config_t stream_config = HTTPD_DEFAULT_CONFIG();
+  stream_config.server_port = 81;
+  stream_config.ctrl_port   = 32769;
+
+  httpd_uri_t stream_uri = { .uri = "/stream", .method = HTTP_GET, .handler = stream_handler, .user_ctx = NULL };
+
+  if (httpd_start(&scas_stream_httpd, &stream_config) == ESP_OK) {
+    httpd_register_uri_handler(scas_stream_httpd, &stream_uri);
+  }
+}
+
+// ============================================================================
+// 9. OV2640 CAMERA INITIALIZATION (WROVER-DEV PROFILE)
+// ============================================================================
+bool initCamera() {
+  camera_config_t config = {};
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer   = LEDC_TIMER_0;
+  config.pin_d0       = Y2_GPIO_NUM;
+  config.pin_d1       = Y3_GPIO_NUM;
+  config.pin_d2       = Y4_GPIO_NUM;
+  config.pin_d3       = Y5_GPIO_NUM;
+  config.pin_d4       = Y6_GPIO_NUM;
+  config.pin_d5       = Y7_GPIO_NUM;
+  config.pin_d6       = Y8_GPIO_NUM;
+  config.pin_d7       = Y9_GPIO_NUM;
+  config.pin_xclk     = XCLK_GPIO_NUM;
+  config.pin_pclk     = PCLK_GPIO_NUM;
+  config.pin_vsync    = VSYNC_GPIO_NUM;
+  config.pin_href     = HREF_GPIO_NUM;
+  config.pin_sscb_sda = SIOD_GPIO_NUM;
+  config.pin_sscb_scl = SIOC_GPIO_NUM;
+  config.pin_pwdn     = PWDN_GPIO_NUM;
+  config.pin_reset    = RESET_GPIO_NUM;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
+
+  // Use PSRAM for sharp XGA resolution (1024x768) + always grab freshest frame
+  if (psramFound()) {
+    config.frame_size   = FRAMESIZE_XGA;
+    config.jpeg_quality = 10;
+    config.fb_count     = 2;
+    config.fb_location  = CAMERA_FB_IN_PSRAM;
+    config.grab_mode    = CAMERA_GRAB_LATEST;
+  } else {
+    config.frame_size   = FRAMESIZE_SVGA;
+    config.jpeg_quality = 12;
+    config.fb_count     = 1;
+    config.fb_location  = CAMERA_FB_IN_DRAM;
+    config.grab_mode    = CAMERA_GRAB_WHEN_EMPTY;
+  }
+
+  esp_err_t err = esp_camera_init(&config);
+  if (err != ESP_OK) {
+    Serial.printf("[FATAL] Camera init failed with error 0x%x\n", err);
+    return false;
+  }
+
+  sensor_t *s = esp_camera_sensor_get();
+  if (s != NULL) {
+    s->set_vflip(s, 0);        // Change to 1 if camera image appears upside down
+    s->set_hmirror(s, 0);      // Change to 1 if camera image is mirrored horizontally
+    s->set_whitebal(s, 1);
+    s->set_awb_gain(s, 1);
+    s->set_exposure_ctrl(s, 1);
+    s->set_aec2(s, 1);
+    s->set_gain_ctrl(s, 1);
+  }
+  return true;
+}
+
+// ============================================================================
+// 10. PHYSICAL ARCADE BUTTON -> DJANGO INSTANT CAPTURE TRIGGER
+// ============================================================================
+void triggerDjangoAttendanceCapture() {
+  Serial.println("[BTN] 30mm Arcade Button Pressed! Sending trigger to Django...");
+  setLedState(false, true);  // Red LED ON
+  playBeep(60, 0, 1);        // Single chirp
+
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[ERR] Wi-Fi disconnected!");
+    playBeep(350, 100, 2);
+    setLedState(false, true);
+    return;
+  }
+
+  HTTPClient http;
+  String apiUrl    = "http://" + String(DJANGO_HOST) + ":" + String(DJANGO_PORT) + "/api/camera/instant-capture/";
+  String streamUrl = "http://" + WiFi.localIP().toString() + ":81/stream";
+  String payload   = "{\"camera_source\":\"" + streamUrl + "\"}";
+
+  http.setTimeout(15000);
+  http.begin(apiUrl);
+  http.addHeader("Content-Type", "application/json");
+
+  int httpCode = http.POST(payload);
+  if (httpCode == 200) {
+    String resp = http.getString();
+    Serial.println("[OK] Django AI Capture Completed:");
+    Serial.println(resp);
+    playBeep(80, 70, 2);     // Double success chirp
+    setLedState(true, false);
+  } else {
+    Serial.printf("[ERR] Django HTTP %d: %s\n", httpCode, http.errorToString(httpCode).c_str());
+    playBeep(400, 0, 1);     // Long error tone
+    setLedState(true, false);
+  }
+
+  http.end();
+}
+
+// ============================================================================
+// 11. SETUP
+// ============================================================================
+void setup() {
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+
+  Serial.begin(115200);
+  Serial.println("\n==================================================");
+  Serial.println("  SMART CHECKPOINT ATTENDANCE - ESP32-WROVER-DEV");
+  Serial.println("==================================================");
+
+  // Configure Safe Peripheral GPIOs (NOTE: Do NOT touch GPIO 4!)
+  pinMode(PIN_BUTTON,      INPUT);
+  pinMode(PIN_LED_GREEN,   OUTPUT);
+  pinMode(PIN_LED_RED,     OUTPUT);
+  pinMode(PIN_BUZZER,      OUTPUT);
+  pinMode(PIN_ONBOARD_LED, OUTPUT);
+
+  digitalWrite(PIN_BUZZER, LOW);
+  setLedState(false, true); // Red ON during startup
+
+  if (!initCamera()) {
+    playBeep(450, 150, 3);
+    while (true) {
+      digitalWrite(PIN_LED_RED, !digitalRead(PIN_LED_RED));
+      delay(200);
+    }
+  }
+  Serial.println("[+] OV2640 Camera Initialized successfully!");
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("[*] Connecting to Wi-Fi");
+
+  int retries = 0;
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(350);
+    digitalWrite(PIN_LED_RED, !digitalRead(PIN_LED_RED));
+    Serial.print(".");
+    retries++;
+    if (retries > 60) {
+      Serial.println("\n[ERR] Wi-Fi Timeout. Restarting...");
+      playBeep(500, 0, 1);
+      ESP.restart();
+    }
+  }
+
+  Serial.println("\n[+] Wi-Fi Connected!");
+  Serial.print("[+] Node IP Address  : "); Serial.println(WiFi.localIP());
+  Serial.print("[+] Django Stream URL: http://"); Serial.print(WiFi.localIP()); Serial.println(":81/stream");
+  Serial.print("[+] Browser Snapshot : http://"); Serial.print(WiFi.localIP()); Serial.println("/capture");
+
+  scas_startCameraServers();
+
+  // Ready state: Solid Green LED + Double Beep
+  setLedState(true, false);
+  playBeep(70, 60, 2);
+}
+
+// ============================================================================
+// 12. MAIN LOOP
+// ============================================================================
+void loop() {
+  bool currentState = digitalRead(PIN_BUTTON);
+
+  if (lastPinState == HIGH && currentState == LOW) {
+    delay(40); // Debounce filter
+    if (digitalRead(PIN_BUTTON) == LOW && (millis() - lastButtonPressMs > DEBOUNCE_LOCKOUT_MS)) {
+      lastButtonPressMs = millis();
+      triggerDjangoAttendanceCapture();
+    }
+  }
+
+  lastPinState = currentState;
+  delay(20);
+}
+```
+
+---
+
+## 7. Flashing & Linking to Your Django System (Next Steps)
+
+1. **Configure Your `iQOO Neo6` Hotspot (CRITICAL 2.4 GHz Rule):**
+   * On your **iQOO Neo6** phone, go to **Settings $\rightarrow$ Network & Internet $\rightarrow$ Hotspot & Tethering $\rightarrow$ Wi-Fi Hotspot**.
+   * Verify Hotspot Name is **`iQOO Neo6`** and Password is **`00000000`**.
+   * **Important:** Set **AP Band** to **`2.4 GHz`** (ESP32 does not support 5 GHz Wi-Fi).
+2. **Connect Your Windows Laptop to `iQOO Neo6` & Get Laptop IP:**
+   * Switch your Windows laptop Wi-Fi onto **`iQOO Neo6`** so both the ESP32 and laptop are on the same network.
+   * Run `ipconfig` in PowerShell and find the **`IPv4 Address`** under Wireless LAN adapter Wi-Fi (e.g., `192.168.43.xxx` or `192.168.x.x`).
+3. **Paste Into a Blank New Sketch in Arduino IDE:**
+   * Click **File $\rightarrow$ New Sketch** (empty sketch, **not** `CameraWebServer`), delete the default code, and paste the firmware above (save as `esp32_wrover_node`).
+   * `WIFI_SSID` (`"iQOO Neo6"`) and `WIFI_PASSWORD` (`"00000000"`) are already set.
+   * Update `const char* DJANGO_HOST = "...";` to the exact IPv4 address from Step 2.
+4. **Board Selection (`Tools` menu) & Upload:**
+   * **Board:** **`ESP32 Wrover Module`** *(Do NOT select AI Thinker ESP32-CAM)*
+   * **Flash Mode:** **`QIO`**, **Flash Frequency:** **`80MHz`**
+   * **Partition Scheme:** **`Huge APP (3MB No OTA/1MB SPIFFS)`**
+   * **Port:** Select your ESP32-WROVER-DEV COM port.
+   * Click **Upload**. *(If it stays on `Connecting...`, hold the onboard **`BOOT` (`IO0`)** button until upload starts, then release).*
+5. **Verify Hardware Boot & Focus Camera Lens:**
+   * Open **Serial Monitor** at **`115200` baud**.
+   * You should hear **2 short buzzer beeps**, see the **Green LED stay solid ON**, and read `[+] Django Stream URL: http://<ESP32_IP>:81/stream`.
+   * Open `http://<ESP32_IP>/capture` in your browser and twist the small lens ring until classroom faces are crisp. *(If upside down, set `s->set_vflip(s, 1);` in `initCamera()`).*
+6. **Start Django Server & Test End-to-End:**
+   * In PowerShell inside `e:\Automated Classroom Attendance System`, start Django listening on all network interfaces:
+     ```powershell
+     python manage.py runserver 0.0.0.0:8000
+     ```
+   * *(If Windows Defender Firewall pops up, click **Allow access** for Private/Public networks so the ESP32 can reach port `8000`.)*
+   * In your Attendance Dashboard (`/camera-setup/` or Session settings), set:
+     * **Camera Type:** `RTSP` (IP Stream)
+     * **Camera Source / URL:** `http://<ESP32_IP>:81/stream`
+   * Press the **30mm Big Arcade Push Button** on your box: Red LED lights up + buzzer chirps $\rightarrow$ Django captures frames from `:81/stream`, runs YuNet + SFace recognition $\rightarrow$ buzzer double-beeps on success!

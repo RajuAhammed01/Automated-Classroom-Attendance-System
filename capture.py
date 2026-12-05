@@ -28,14 +28,16 @@ def capture_and_identify(camera_source='0', save_name=None, delete_other_frames=
     print(" Rule: One best identifying picture is kept; all others are deleted.")
     print("=" * 70)
 
-    # Prepare enrolled students dataset from official 19-student database
+    # Prepare enrolled students dataset from official 19-student database (supporting multi-angle embeddings)
     students_dataset = []
-    for s in Student.objects.filter(is_active=True):
-        if s.face_embedding:
+    for s in Student.objects.filter(is_active=True).prefetch_related('face_samples'):
+        all_embs = s.get_all_embeddings()
+        if all_embs:
             students_dataset.append({
                 'student_id': s.student_id,
                 'name': s.name,
                 'embedding': s.face_embedding,
+                'embeddings': all_embs,
                 'student_obj': s
             })
 
@@ -57,11 +59,13 @@ def capture_and_identify(camera_source='0', save_name=None, delete_other_frames=
     print(f"[*] Camera grabbed {total_frames_taken} frames.")
 
     # Process all frames to find the best identifying frame
-    threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.60)
+    threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.45)
+    margin = getattr(settings, 'FACE_MATCH_MARGIN_THRESHOLD', 0.08)
     ai_res = face_engine.process_burst_frames(
         burst_frames=burst_frames,
         students_dataset=students_dataset,
-        similarity_threshold=threshold
+        similarity_threshold=threshold,
+        margin_threshold=margin
     )
 
     summary_snapshot = ai_res.get('summary_snapshot')
@@ -94,6 +98,7 @@ def capture_and_identify(camera_source='0', save_name=None, delete_other_frames=
 
     # Identification output
     present_students = ai_res['present_students_details']
+    ambiguous_detections = ai_res.get('ambiguous_detections', [])
     faces_detected = ai_res['total_faces_detected']
 
     print("-" * 70)
@@ -102,7 +107,11 @@ def capture_and_identify(camera_source='0', save_name=None, delete_other_frames=
         print(f"[+] IDENTIFIED PRESENT ({len(present_students)} student(s)):")
         for p in present_students:
             print(f"    ✓ Student ID: {p['student_id']} | Name: {p['name']} | Match: {p['best_score']:.1%}")
-    else:
+    if ambiguous_detections:
+        print(f"[!] AMBIGUOUS / UNVERIFIED ({len(ambiguous_detections)} face(s) rejected due to margin gap < {margin:.2f}):")
+        for a in ambiguous_detections:
+            print(f"    ? Ambiguous: score {a['similarity_score']:.1%}, second-best {a.get('second_best_score', 0):.1%}")
+    if not present_students and not ambiguous_detections:
         print("[-] IDENTIFICATION RESULT: Unregistered Person / Visitor in front of camera.")
         print(f"    (No student matched above {threshold:.0%} confidence threshold)")
 

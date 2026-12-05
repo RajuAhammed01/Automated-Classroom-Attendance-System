@@ -49,24 +49,28 @@ def execute_checkpoint(checkpoint_id: int) -> dict:
         checkpoint.save(update_fields=['status', 'execution_log'])
         return {'success': False, 'error': cam_msg}
 
-    # 2. Prepare enrolled student embeddings dataset
-    enrolled_students = course.students.filter(is_active=True)
+    # 2. Prepare enrolled student embeddings dataset (including multi-angle samples)
+    enrolled_students = course.students.filter(is_active=True).prefetch_related('face_samples')
     students_dataset = []
     for s in enrolled_students:
-        if s.face_embedding:
+        all_embs = s.get_all_embeddings()
+        if all_embs:
             students_dataset.append({
                 'student_id': s.student_id,
                 'name': s.name,
                 'embedding': s.face_embedding,
+                'embeddings': all_embs,
                 'student_obj': s
             })
 
     # 3. Process burst frames with AI Face Engine
-    threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.60)
+    threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.45)
+    margin = getattr(settings, 'FACE_MATCH_MARGIN_THRESHOLD', 0.08)
     ai_results = face_engine.process_burst_frames(
         burst_frames=burst_frames,
         students_dataset=students_dataset,
-        similarity_threshold=threshold
+        similarity_threshold=threshold,
+        margin_threshold=margin
     )
 
     # 4. Save summary snapshot image
@@ -112,7 +116,7 @@ def execute_checkpoint(checkpoint_id: int) -> dict:
     checkpoint.execution_log = (
         f"Capture: {cam_msg}\n"
         f"Burst frames: {ai_results['burst_frame_count']}, Total faces detected: {ai_results['total_faces_detected']}\n"
-        f"Unique recognized students: {ai_results['unique_recognized_count']}\n"
+        f"Unique recognized students: {ai_results['unique_recognized_count']}, Ambiguous/Unverified: {ai_results.get('ambiguous_count', 0)}\n"
         f"Recognized IDs: {', '.join(ai_results['present_student_ids'])}"
     )
     checkpoint.save()

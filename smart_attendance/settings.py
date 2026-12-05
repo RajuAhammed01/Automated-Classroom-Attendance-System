@@ -110,4 +110,20 @@ AI_MODELS_DIR = BASE_DIR / 'models'
 DEFAULT_CHECKPOINT_MINUTES = [25, 50, 65]
 DEFAULT_BURST_DURATION_SECONDS = 5
 DEFAULT_BURST_FPS = 2
-FACE_MATCH_SIMILARITY_THRESHOLD = 0.60
+
+# Face Recognition Matching & Margin Calibration (Configurable)
+# Base cosine similarity threshold for SFace (typical range: 0.36 - 0.50, starting experiment at 0.45)
+FACE_MATCH_SIMILARITY_THRESHOLD = 0.45
+
+# Minimum margin required between best match and runner-up match to prevent ambiguous identity assignment.
+# If (best_score - second_best_score) < margin, match is treated as AMBIGUOUS / UNVERIFIED.
+FACE_MATCH_MARGIN_THRESHOLD = 0.08
+
+# Multi-Image Face Enrollment Quality Verification Settings
+# Rejects enrollment photos where the face is smaller than this width/height (pixels)
+ENROLLMENT_MIN_FACE_SIZE = 40
+
+# Rejects enrollment photos where the face is too blurry (Laplacian variance threshold)
+# Standard sharp portraits typically score 100 - 500+; blurry faces fall below 35.0
+ENROLLMENT_MIN_SHARPNESS = 35.0
+
