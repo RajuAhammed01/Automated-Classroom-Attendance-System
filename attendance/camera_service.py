@@ -1,52 +1,124 @@
 import os
+import re
 import time
 import logging
+from urllib.parse import urlparse
 import cv2
 import numpy as np
+import requests
 from typing import List, Tuple, Optional
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
+_IPV4_RE = re.compile(r'^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$')
+
+
 class CameraService:
     """
-    Handles camera capture for scheduled checkpoints:
-    1. RTSP IP Camera (TP-Link Tapo C210 / C232, Hikvision, Dahua, etc.)
-    2. Local USB / Laptop Webcam
-    3. Mock / Synthetic Classroom Stream (for demo and automated testing)
+    Handles camera capture for scheduled checkpoints and instant ESP32/webcam snapshots:
+    1. ESP32-WROVER-DEV / ESP32-CAM HTTP Snapshot (/capture) & MJPEG Stream (:81/stream)
+    2. RTSP IP Camera (TP-Link Tapo C210 / C232, Hikvision, Dahua, etc.)
+    3. Local USB / Laptop Webcam
+    4. Mock / Synthetic Classroom Stream (for demo and automated testing)
     """
+
+    @staticmethod
+    def normalize_source(camera_source: Optional[str]) -> str:
+        source_clean = str(camera_source).strip() if camera_source is not None else ''
+        if not source_clean:
+            return '0'
+        if _IPV4_RE.match(source_clean):
+            # Bare IP (e.g. 192.168.43.50) -> ESP32 /capture endpoint
+            return f"http://{source_clean}/capture"
+        if source_clean.lower().startswith(('http://', 'https://')):
+            parsed = urlparse(source_clean)
+            if parsed.path in ('', '/'):
+                return source_clean.rstrip('/') + '/capture'
+        return source_clean
+
+    @staticmethod
+    def _derive_esp32_capture_url(url: str) -> Optional[str]:
+        """Given an ESP32 URL like http://192.168.43.50:81/stream, returns http://192.168.43.50/capture."""
+        try:
+            parsed = urlparse(url)
+            if parsed.hostname:
+                return f"{parsed.scheme or 'http'}://{parsed.hostname}/capture"
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _fetch_http_snapshot(url: str, timeout: float = 4.0) -> Tuple[Optional[np.ndarray], Optional[str]]:
+        try:
+            resp = requests.get(url, timeout=timeout)
+            if resp.status_code != 200:
+                return None, f"HTTP {resp.status_code} from {url}"
+            img_arr = np.frombuffer(resp.content, dtype=np.uint8)
+            frame = cv2.imdecode(img_arr, cv2.IMREAD_COLOR)
+            if frame is None or frame.size == 0:
+                return None, f"Invalid JPEG frame received from {url}"
+            return frame, None
+        except requests.RequestException as exc:
+            return None, f"Cannot reach {url}: {exc}"
+
+    @staticmethod
+    def _capture_http_snapshots(url: str, target_count: int, interval: float = 0.2) -> Tuple[List[np.ndarray], Optional[str]]:
+        frames: List[np.ndarray] = []
+        last_err: Optional[str] = None
+        for i in range(target_count):
+            frame, err = CameraService._fetch_http_snapshot(url, timeout=4.0)
+            if frame is not None:
+                frames.append(frame)
+            else:
+                last_err = err
+                if i == 0:
+                    break
+            if i < target_count - 1:
+                time.sleep(min(0.25, interval))
+        return frames, last_err
 
     @staticmethod
     def capture_burst(
         camera_source: str,
         duration_seconds: int = 5,
         fps: int = 2,
-        camera_type: str = 'AUTO'
+        camera_type: str = 'AUTO',
+        allow_mock_fallback: bool = True
     ) -> Tuple[bool, List[np.ndarray], str]:
         """
-        Captures a 5-second burst of frames from the camera.
-        duration_seconds: length of burst (default 5s)
-        fps: frames per second to sample (default 2 fps = 10 frames total)
+        Captures a burst of frames from the camera.
+        Supports ESP32 HTTP /capture, ESP32 :81/stream, RTSP, local webcam, and MOCK simulator.
         Returns: (success, frames_list, message)
         """
         frames: List[np.ndarray] = []
         target_frame_count = max(2, int(duration_seconds * fps))
         interval = 1.0 / max(1, fps)
 
-        # Detect source type
-        source_clean = str(camera_source).strip() if camera_source else '0'
+        source_clean = CameraService.normalize_source(camera_source)
 
         is_mock = (
             camera_type == 'MOCK' or
-            source_clean.upper() in ['MOCK', 'SIMULATOR', 'TEST'] or
-            not source_clean
+            source_clean.upper() in ['MOCK', 'SIMULATOR', 'TEST']
         )
 
         if is_mock:
             logger.info("Capturing burst using Mock Classroom Simulator.")
             return CameraService._capture_mock_burst(target_frame_count)
 
-        # Try opening physical camera / RTSP stream
+        # Fast path for HTTP JPEG snapshot endpoints (e.g. ESP32 http://<ip>/capture)
+        lower_src = source_clean.lower()
+        if lower_src.startswith(('http://', 'https://')) and '/stream' not in lower_src:
+            frames, err = CameraService._capture_http_snapshots(source_clean, min(target_frame_count, 5), interval)
+            if frames:
+                return True, frames, f"Captured {len(frames)} frame(s) from ESP32 camera ({source_clean})."
+            err_msg = err or f"Failed to capture JPEG from {source_clean}"
+            if allow_mock_fallback:
+                logger.warning(f"{err_msg}. Falling back to simulation mode.")
+                return CameraService._capture_mock_burst(target_frame_count, fallback_note=err_msg)
+            return False, [], err_msg
+
+        # Try opening physical camera / RTSP / MJPEG stream via OpenCV
         cap = None
         try:
             # Set OpenCV RTSP TCP flag to prevent packet corruption over Wi-Fi
@@ -58,9 +130,19 @@ class CameraService:
                 cap = cv2.VideoCapture(source_clean, cv2.CAP_FFMPEG)
 
             if not cap.isOpened():
-                err_msg = f"Failed to connect to camera source '{camera_source}'"
-                logger.warning(f"{err_msg}. Falling back to simulation mode.")
-                return CameraService._capture_mock_burst(target_frame_count, fallback_note=err_msg)
+                # If an ESP32 :81/stream failed (e.g. already open in browser), fall back to port 80 /capture
+                if lower_src.startswith(('http://', 'https://')):
+                    cap_url = CameraService._derive_esp32_capture_url(source_clean)
+                    if cap_url:
+                        frames, _ = CameraService._capture_http_snapshots(cap_url, min(target_frame_count, 4), interval)
+                        if frames:
+                            return True, frames, f"Captured {len(frames)} frame(s) via ESP32 /capture ({cap_url})."
+
+                err_msg = f"Failed to connect to camera source '{source_clean}'"
+                if allow_mock_fallback:
+                    logger.warning(f"{err_msg}. Falling back to simulation mode.")
+                    return CameraService._capture_mock_burst(target_frame_count, fallback_note=err_msg)
+                return False, [], err_msg
 
             # Flush stale buffer frames
             for _ in range(5):
@@ -81,10 +163,10 @@ class CameraService:
             if frames:
                 return True, frames, f"Successfully captured {len(frames)} frames from camera."
             else:
-                return CameraService._capture_mock_burst(
-                    target_frame_count,
-                    fallback_note="No valid frames read from camera stream."
-                )
+                err_msg = "No valid frames read from camera stream."
+                if allow_mock_fallback:
+                    return CameraService._capture_mock_burst(target_frame_count, fallback_note=err_msg)
+                return False, [], err_msg
 
         except Exception as e:
             logger.error(f"Camera capture exception: {e}", exc_info=True)
@@ -93,10 +175,10 @@ class CameraService:
                     cap.release()
                 except Exception:
                     pass
-            return CameraService._capture_mock_burst(
-                target_frame_count,
-                fallback_note=f"Camera error: {str(e)}"
-            )
+            err_msg = f"Camera error: {str(e)}"
+            if allow_mock_fallback:
+                return CameraService._capture_mock_burst(target_frame_count, fallback_note=err_msg)
+            return False, [], err_msg
 
     @staticmethod
     def _capture_mock_burst(
@@ -220,16 +302,29 @@ class CameraService:
     @staticmethod
     def test_camera_connection(source: str) -> Tuple[bool, str]:
         """
-        Quick check if camera or RTSP stream responds.
+        Quick check if ESP32 HTTP camera, RTSP stream, or local webcam responds.
         """
-        source_clean = str(source).strip()
+        source_clean = CameraService.normalize_source(source)
         if source_clean.upper() in ['MOCK', 'SIMULATOR', 'TEST', '']:
             return True, "Mock / Simulator stream is available."
+
+        lower_src = source_clean.lower()
+        if lower_src.startswith(('http://', 'https://')):
+            # Try direct JPEG snapshot first (/capture) or derive /capture from :81/stream
+            test_url = source_clean if '/stream' not in lower_src else (
+                CameraService._derive_esp32_capture_url(source_clean) or source_clean
+            )
+            if '/stream' not in test_url.lower():
+                frame, err = CameraService._fetch_http_snapshot(test_url, timeout=4.0)
+                if frame is not None:
+                    h, w = frame.shape[:2]
+                    return True, f"ESP32 Camera online! Snapshot received ({w}x{h}) from {test_url}."
+                return False, err or f"Could not fetch image from {test_url}"
 
         os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
         try:
             if source_clean.isdigit():
-                cap = cv2.VideoCapture(int(source_clean))
+                cap = cv2.VideoCapture(int(source_clean), cv2.CAP_DSHOW if os.name == 'nt' else cv2.CAP_ANY)
             else:
                 cap = cv2.VideoCapture(source_clean, cv2.CAP_FFMPEG)
 

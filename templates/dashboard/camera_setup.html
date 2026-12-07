@@ -75,19 +75,21 @@
 
             <form id="camera-test-form" class="space-y-4">
                 <div>
-                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Camera Stream Source</label>
-                    <input type="text" id="test-camera-source" value="rtsp://admin:tapo123@192.168.1.100:554/stream1" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500" placeholder="rtsp://user:pass@ip:554/stream1 or 0 (for webcam)">
-                    <div class="flex items-center gap-2 mt-2">
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Camera Stream / Snapshot Source</label>
+                    <input type="text" id="test-camera-source" value="{{ default_camera.rtsp_url|default:'http://192.168.43.50/capture' }}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500" placeholder="http://<ESP32_IP>/capture or 0 (for webcam) or MOCK">
+                    <div class="flex flex-wrap items-center gap-2 mt-2">
                         <span class="text-[11px] text-slate-400">Quick Presets:</span>
+                        <button type="button" onclick="document.getElementById('test-camera-source').value='http://192.168.43.50/capture'" class="text-[11px] text-emerald-400 hover:underline">ESP32 /capture</button>
+                        <button type="button" onclick="document.getElementById('test-camera-source').value='http://192.168.43.50:81/stream'" class="text-[11px] text-cyan-400 hover:underline">ESP32 :81/stream</button>
                         <button type="button" onclick="document.getElementById('test-camera-source').value='0'" class="text-[11px] text-emerald-400 hover:underline">Webcam (0)</button>
                         <button type="button" onclick="document.getElementById('test-camera-source').value='MOCK'" class="text-[11px] text-emerald-400 hover:underline">Classroom Simulator</button>
                         <button type="button" onclick="document.getElementById('test-camera-source').value='rtsp://admin:tapo123@192.168.1.100:554/stream1'" class="text-[11px] text-emerald-400 hover:underline">Tapo Stream 1</button>
                     </div>
                 </div>
 
-                <div class="pt-2">
-                    <button type="submit" id="test-btn" class="w-full px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs tracking-wide transition-all shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2">
-                        <i data-lucide="network" class="w-4 h-4"></i> Test Camera Stream Connection
+                <div class="pt-2 flex flex-col sm:flex-row gap-2">
+                    <button type="submit" id="test-btn" class="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs tracking-wide transition-all shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 cursor-pointer">
+                        <i data-lucide="network" class="w-4 h-4"></i> Test & Save Camera
                     </button>
                 </div>
             </form>
@@ -171,14 +173,21 @@
             });
             const data = await resp.json();
 
+            // Also save as active default camera
+            await fetch('/api/camera/config/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({camera_source: source})
+            });
+
             box.classList.remove('hidden');
             if (data.success) {
                 box.className = 'mt-4 p-4 rounded-xl border bg-emerald-950/30 border-emerald-500/40 text-emerald-200 text-xs';
-                title.innerHTML = `<i data-lucide="check-circle" class="w-4 h-4 text-emerald-400"></i> Connection Successful!`;
+                title.innerHTML = `<i data-lucide="check-circle" class="w-4 h-4 text-emerald-400"></i> Connection Successful & Saved!`;
                 msg.innerText = data.message;
             } else {
                 box.className = 'mt-4 p-4 rounded-xl border bg-red-950/30 border-red-500/40 text-red-200 text-xs';
-                title.innerHTML = `<i data-lucide="alert-circle" class="w-4 h-4 text-red-400"></i> Connection Failed`;
+                title.innerHTML = `<i data-lucide="alert-circle" class="w-4 h-4 text-red-400"></i> Saved URL, Connection Failed`;
                 msg.innerText = data.message;
             }
             lucide.createIcons();
@@ -190,7 +199,7 @@
             lucide.createIcons();
         } finally {
             btn.disabled = false;
-            btn.innerHTML = `<i data-lucide="network" class="w-4 h-4"></i> Test Camera Stream Connection`;
+            btn.innerHTML = `<i data-lucide="network" class="w-4 h-4"></i> Test & Save Camera`;
             lucide.createIcons();
         }
     });

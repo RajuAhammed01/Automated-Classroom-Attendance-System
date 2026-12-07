@@ -187,7 +187,7 @@ const char* WIFI_PASSWORD = "00000000";
 
 // Your PC/Laptop running Django (`python manage.py runserver 0.0.0.0:8000`)
 // Run `ipconfig` in Windows PowerShell to get your IPv4 address
-const char* DJANGO_HOST   = "172.25.205.234";
+const char* DJANGO_HOST = "10.17.174.39";
 const int   DJANGO_PORT   = 8000;
 
 // ============================================================================

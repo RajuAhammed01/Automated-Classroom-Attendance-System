@@ -7,8 +7,9 @@ class AttendanceConfig(AppConfig):
     name = 'attendance'
 
     def ready(self):
-        # Only start scheduler once when running server (avoid autoreload duplicate)
-        if 'runserver' in sys.argv:
+        # Background scheduler is off by default so camera only captures on explicit command.
+        from django.conf import settings
+        if getattr(settings, 'AUTO_START_SCHEDULER', False) and 'runserver' in sys.argv:
             if os.environ.get('RUN_MAIN') == 'true':
                 from .scheduler import scheduler
                 scheduler.start(poll_interval=10)

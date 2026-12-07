@@ -1,6 +1,7 @@
 import os
 import csv
 import cv2
+import numpy as np
 from django.conf import settings
 from django.http import HttpResponse
 from django.utils import timezone
@@ -9,7 +10,7 @@ from rest_framework import status, views, viewsets
 from rest_framework.response import Response
 from rest_framework.decorators import action
 
-from .models import Student, StudentFaceSample, Course, ClassSession, Checkpoint, AttendanceRecord, CameraConfig
+from .models import Student, StudentFaceSample, Course, ClassSession, Checkpoint, CheckpointDetection, AttendanceRecord, CameraConfig
 from .serializers import (
     StudentSerializer, StudentRegistrationSerializer, StudentFaceSampleSerializer,
     CourseSerializer, ClassSessionListSerializer,
@@ -64,6 +65,38 @@ class StudentViewSet(viewsets.ModelViewSet):
             return StudentRegistrationSerializer
         return StudentSerializer
 
+    def create(self, request, *args, **kwargs):
+        from django.core.files.base import ContentFile
+        if 'photo' not in request.FILES and request.data.get('use_camera'):
+            cam_src = request.data.get('camera_source')
+            if not cam_src:
+                cfg = CameraConfig.objects.filter(is_default=True).first() or CameraConfig.objects.first()
+                cam_src = cfg.rtsp_url if cfg and cfg.rtsp_url else '0'
+            ok, frames, cam_msg = CameraService.capture_burst(
+                camera_source=cam_src,
+                duration_seconds=1,
+                fps=1,
+                allow_mock_fallback=False
+            )
+            if not ok or not frames:
+                return Response({'error': f'Camera capture failed: {cam_msg}'}, status=status.HTTP_502_BAD_GATEWAY)
+            ok_enc, buf = cv2.imencode('.jpg', frames[0])
+            if not ok_enc:
+                return Response({'error': 'Failed to encode captured camera frame.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            sid = request.data.get('student_id', 'student')
+            data = request.data.copy()
+            data['photo'] = ContentFile(buf.tobytes(), name=f"{sid}.jpg")
+            serializer = self.get_serializer(data=data)
+            serializer.is_valid(raise_exception=True)
+            student = serializer.save()
+            return Response(StudentSerializer(student).data, status=status.HTTP_201_CREATED)
+        resp = super().create(request, *args, **kwargs)
+        if resp.status_code == status.HTTP_201_CREATED and 'id' not in resp.data:
+            st = Student.objects.filter(student_id=resp.data.get('student_id')).first()
+            if st:
+                resp.data['id'] = st.id
+        return resp
+
     @action(detail=True, methods=['post'], url_path='regenerate-embedding')
     def regenerate_embedding(self, request, pk=None):
         student = self.get_object()
@@ -79,16 +112,34 @@ class StudentViewSet(viewsets.ModelViewSet):
     def add_face_sample(self, request, pk=None):
         """
         Enrolls a supplementary facial reference photo (different angle or lighting) for the student.
-        Validates quality (detection, minimum face size, and Laplacian sharpness).
-        Rejects low-quality or blurry photos with clear human-readable error reasons.
+        Supports file upload ('photo'), base64 ('photo_base64'), or capturing directly from the
+        connected ESP32 / webcam camera ('use_camera': true).
         """
+        from django.core.files.base import ContentFile
         student = self.get_object()
         photo_file = request.FILES.get('photo')
         angle_label = request.data.get('angle_label', 'OTHER')
 
+        if not photo_file and request.data.get('use_camera'):
+            cam_src = request.data.get('camera_source')
+            if not cam_src:
+                cfg = CameraConfig.objects.filter(is_default=True).first() or CameraConfig.objects.first()
+                cam_src = cfg.rtsp_url if cfg and cfg.rtsp_url else '0'
+            ok, frames, cam_msg = CameraService.capture_burst(
+                camera_source=cam_src,
+                duration_seconds=1,
+                fps=1,
+                allow_mock_fallback=False
+            )
+            if not ok or not frames:
+                return Response({'error': f'Camera capture failed: {cam_msg}'}, status=status.HTTP_502_BAD_GATEWAY)
+            ok_enc, buf = cv2.imencode('.jpg', frames[0])
+            if not ok_enc:
+                return Response({'error': 'Failed to encode captured camera frame.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            photo_file = ContentFile(buf.tobytes(), name=f"{student.student_id}_{angle_label.lower()}.jpg")
+
         if not photo_file and 'photo_base64' in request.data:
             import base64
-            from django.core.files.base import ContentFile
             b64_data = request.data['photo_base64']
             if ',' in b64_data:
                 b64_data = b64_data.split(',', 1)[1]
@@ -358,56 +409,225 @@ class ManualAttendanceOverrideView(views.APIView):
 
 class CameraTestView(views.APIView):
     """
-    Tests RTSP connection to TP-Link Tapo C210/C232 or local webcam.
+    Tests ESP32 HTTP camera, RTSP stream, or local webcam connectivity.
     """
     def post(self, request):
         source = request.data.get('camera_source', '0')
         success, message = CameraService.test_camera_connection(source)
-        return Response({'success': success, 'message': message})
+        normalized = CameraService.normalize_source(source)
+        return Response({'success': success, 'message': message, 'normalized_source': normalized})
+
+
+class CameraConfigView(views.APIView):
+    """
+    Simple get/save endpoint for the active default classroom camera (ESP32 URL, Webcam, or Simulator).
+    """
+    def get(self, request):
+        cfg = CameraConfig.objects.filter(is_default=True).first() or CameraConfig.objects.first()
+        if not cfg:
+            return Response({
+                'configured': False,
+                'name': 'Default Camera',
+                'camera_type': 'MOCK',
+                'camera_source': 'MOCK',
+                'room_number': 'Room 402',
+            })
+        return Response({
+            'configured': True,
+            'id': cfg.id,
+            'name': cfg.name,
+            'camera_type': cfg.camera_type,
+            'camera_source': cfg.rtsp_url,
+            'room_number': cfg.room_number,
+            'is_default': cfg.is_default,
+        })
+
+    def post(self, request):
+        raw_source = request.data.get('camera_source', '').strip()
+        if not raw_source:
+            return Response({'error': 'camera_source is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        normalized = CameraService.normalize_source(raw_source)
+        upper = normalized.upper()
+        if upper in ('MOCK', 'SIMULATOR', 'TEST'):
+            cam_type = 'MOCK'
+            cam_name = 'Classroom Simulator'
+        elif normalized.isdigit():
+            cam_type = 'WEBCAM'
+            cam_name = f'Webcam ({normalized})'
+        else:
+            cam_type = 'RTSP'
+            cam_name = 'ESP32 / IP Camera'
+
+        name = request.data.get('name') or cam_name
+        room_number = request.data.get('room_number', 'Room 402')
+
+        # Optionally verify camera responds before saving if test=True
+        if request.data.get('test'):
+            ok, msg = CameraService.test_camera_connection(normalized)
+            if not ok:
+                return Response({'success': False, 'message': msg, 'camera_source': normalized}, status=status.HTTP_400_BAD_REQUEST)
+
+        CameraConfig.objects.update(is_default=False)
+        cfg = CameraConfig.objects.create(
+            name=name,
+            camera_type=cam_type,
+            rtsp_url=normalized,
+            room_number=room_number,
+            is_default=True,
+        )
+
+        # Keep active IN_PROGRESS sessions synced with the saved camera
+        ClassSession.objects.filter(status='IN_PROGRESS').update(
+            camera_type=cam_type,
+            camera_source=normalized,
+        )
+
+        return Response({
+            'success': True,
+            'id': cfg.id,
+            'name': cfg.name,
+            'camera_type': cfg.camera_type,
+            'camera_source': cfg.rtsp_url,
+            'message': f'Saved active camera: {normalized}'
+        })
 
 
 class InstantCameraCaptureView(views.APIView):
     """
-    On-demand camera snapshot:
-    When the teacher presses the 'Take Picture' button, this view:
-    1. Captures a burst / frame from the camera module immediately.
-    2. Runs YuNet face detection & SFace feature matching.
-    3. Saves the annotated picture to media/burst_pictures/.
-    4. Returns JSON with snapshot URL, face count, and detected student details.
+    Simple 1-Click Capture -> Compare -> Take Attendance endpoint.
+    Supports:
+    - ESP32 HTTP snapshot/stream URL (from request or saved default CameraConfig)
+    - Raw JPEG upload from ESP32 firmware (Content-Type: image/jpeg)
+    - Uploaded image file (multipart 'image' or 'photo')
+    - Local webcam ('0') or Simulator ('MOCK')
+    Automatically compares faces against enrolled student embeddings and records PRESENT attendance in DB.
     """
+
+    @staticmethod
+    def _get_or_create_active_session(session_id=None, camera_type='RTSP', camera_source=''):
+        if session_id:
+            session = get_object_or_404(ClassSession, id=session_id)
+        else:
+            session = ClassSession.objects.filter(status='IN_PROGRESS').order_by('-start_time').first()
+
+        if session is None:
+            course = Course.objects.first()
+            if course is None:
+                course = Course.objects.create(
+                    code="CSE-401",
+                    title="Computer Vision & Edge AI",
+                    instructor_name="Instructor",
+                    room_number="Room 402",
+                    default_duration_minutes=80,
+                    default_checkpoints="1",
+                )
+            for st in Student.objects.filter(is_active=True):
+                course.students.add(st)
+
+            now = timezone.now()
+            session_code = f"{course.code}-{now.strftime('%Y%m%d-%H%M%S')}"
+            session = ClassSession.objects.create(
+                course=course,
+                session_code=session_code,
+                title=f"Attendance Session ({now.strftime('%b %d, %Y')})",
+                room=course.room_number,
+                start_time=now,
+                duration_minutes=course.default_duration_minutes,
+                status='IN_PROGRESS',
+                camera_type=camera_type,
+                camera_source=camera_source or 'MOCK',
+                checkpoint_minutes="1",
+            )
+            session.create_or_sync_checkpoints()
+
+        # Ensure all active students enrolled in course have an AttendanceRecord
+        active_students = Student.objects.filter(is_active=True)
+        for st in active_students:
+            if not session.course.students.filter(id=st.id).exists():
+                session.course.students.add(st)
+            AttendanceRecord.objects.get_or_create(
+                session=session,
+                student=st,
+                defaults={'final_status': 'ABSENT'},
+            )
+        return session
+
     def post(self, request):
-        camera_source = request.data.get('camera_source')
-        if not camera_source:
-            # Check default active session or CameraConfig, else '0'
-            active_session = ClassSession.objects.filter(status='IN_PROGRESS').first()
-            if active_session and active_session.camera_source:
-                camera_source = active_session.camera_source
-            else:
-                cfg = CameraConfig.objects.filter(is_active=True).first()
-                camera_source = cfg.rtsp_url if cfg and cfg.rtsp_url else '0'
+        frames = []
+        msg = ""
+        is_simulation = False
+        camera_source = None
+        is_raw_binary = bool(request.content_type and request.content_type.startswith('image/'))
+        params = request.query_params if is_raw_binary else request.data
 
-        # Capture from camera (1 second burst of 3 frames)
-        success, frames, msg = CameraService.capture_burst(
-            camera_source=camera_source,
-            duration_seconds=1,
-            fps=3
-        )
+        # 1. Check if image bytes or uploaded file were sent directly (e.g. ESP32 raw JPEG or Upload)
+        if is_raw_binary:
+            img_arr = np.frombuffer(request.body, dtype=np.uint8)
+            frame = cv2.imdecode(img_arr, cv2.IMREAD_COLOR)
+            if frame is None or frame.size == 0:
+                return Response({'success': False, 'message': 'Invalid raw JPEG body from camera.'}, status=status.HTTP_400_BAD_REQUEST)
+            frames = [frame]
+            msg = "Received direct JPEG frame from ESP32 camera."
+            camera_source = 'ESP32_DIRECT'
+        elif request.FILES.get('image') or request.FILES.get('photo'):
+            uploaded_file = request.FILES.get('image') or request.FILES.get('photo')
+            img_arr = np.frombuffer(uploaded_file.read(), dtype=np.uint8)
+            frame = cv2.imdecode(img_arr, cv2.IMREAD_COLOR)
+            if frame is None or frame.size == 0:
+                return Response({'success': False, 'message': 'Invalid uploaded image file.'}, status=status.HTTP_400_BAD_REQUEST)
+            frames = [frame]
+            msg = f"Processed uploaded image ({uploaded_file.name})."
+            camera_source = 'UPLOAD'
+        else:
+            camera_source = params.get('camera_source')
+            if not camera_source:
+                cfg = CameraConfig.objects.filter(is_default=True).first() or CameraConfig.objects.first()
+                if cfg and cfg.rtsp_url:
+                    camera_source = cfg.rtsp_url
+                else:
+                    active_session = ClassSession.objects.filter(status='IN_PROGRESS').first()
+                    if active_session and active_session.camera_source and active_session.camera_type != 'MOCK':
+                        camera_source = active_session.camera_source
+                    else:
+                        camera_source = 'MOCK'
 
-        if not success or not frames:
-            success, frames, msg = CameraService._capture_mock_burst(4, fallback_note=msg)
+            allow_mock = bool(params.get('allow_mock_fallback', False))
+            live_mode = bool(params.get('live_mode', False))
+            if str(camera_source).strip().upper() in ('MOCK', 'SIMULATOR', 'TEST'):
+                is_simulation = True
 
-        # Prepare enrolled students dataset
+            success, frames, msg = CameraService.capture_burst(
+                camera_source=camera_source,
+                duration_seconds=1,
+                fps=2 if live_mode else 3,
+                allow_mock_fallback=allow_mock
+            )
+
+            if not success or not frames:
+                return Response({
+                    'success': False,
+                    'message': msg,
+                    'camera_source': CameraService.normalize_source(camera_source),
+                }, status=status.HTTP_502_BAD_GATEWAY)
+
+            if 'Simulation' in msg or 'simulated' in msg:
+                is_simulation = True
+
+        # 2. Prepare enrolled students dataset (supporting multi-angle embeddings)
         students_dataset = []
-        for s in Student.objects.filter(is_active=True):
-            if s.face_embedding:
+        for s in Student.objects.filter(is_active=True).prefetch_related('face_samples'):
+            all_embs = s.get_all_embeddings()
+            if all_embs:
                 students_dataset.append({
                     'student_id': s.student_id,
                     'name': s.name,
                     'embedding': s.face_embedding,
+                    'embeddings': all_embs,
                     'student_obj': s
                 })
 
-        # Process with FaceEngine
+        # 3. Process with FaceEngine (YuNet detection + SFace 128D cosine comparison)
         threshold = getattr(settings, 'FACE_MATCH_SIMILARITY_THRESHOLD', 0.45)
         margin = getattr(settings, 'FACE_MATCH_MARGIN_THRESHOLD', 0.08)
         ai_res = face_engine.process_burst_frames(
@@ -417,13 +637,13 @@ class InstantCameraCaptureView(views.APIView):
             margin_threshold=margin
         )
 
-        # Save only the single winning/best identifying picture; purge previous temporary pictures
+        # 4. Save single annotated snapshot to media/burst_pictures/
         snapshot_url = None
+        snapshot_rel_path = None
         summary_snapshot = ai_res.get('summary_snapshot')
         if summary_snapshot is not None:
             burst_dir = os.path.join(settings.MEDIA_ROOT, 'burst_pictures')
             os.makedirs(burst_dir, exist_ok=True)
-            # Remove old instant pictures so only the single best picture is kept
             for old_f in os.listdir(burst_dir):
                 if (old_f.startswith('instant_snap_') or old_f.startswith('identified_best_')) and old_f.endswith('.jpg'):
                     try:
@@ -431,13 +651,12 @@ class InstantCameraCaptureView(views.APIView):
                     except Exception:
                         pass
 
-            ts = int(timezone.now().timestamp())
+            ts = int(timezone.now().timestamp() * 1000)
             fname = f"instant_snap_{ts}.jpg"
             fpath = os.path.join(burst_dir, fname)
 
-            # Draw banner on instant snapshot
             time_str = timezone.now().strftime('%H:%M:%S')
-            banner_text = f"INSTANT SNAPSHOT ({time_str}) | Faces Detected: {ai_res['total_faces_detected']} | Verified: {len(ai_res['present_student_ids'])}"
+            banner_text = f"ATTENDANCE CAPTURE ({time_str}) | Faces: {ai_res['total_faces_detected']} | Matched: {len(ai_res['present_student_ids'])}"
             h_snap, w_snap = summary_snapshot.shape[:2]
             cv2.rectangle(summary_snapshot, (0, 0), (w_snap, 38), (17, 24, 39), -1)
             cv2.line(summary_snapshot, (0, 38), (w_snap, 38), (16, 185, 129), 2)
@@ -454,13 +673,88 @@ class InstantCameraCaptureView(views.APIView):
 
             cv2.imwrite(fpath, summary_snapshot)
             snapshot_url = f"/media/burst_pictures/{fname}"
+            snapshot_rel_path = f"burst_pictures/{fname}"
 
-        return Response({
+        # 5. Record attendance in the database
+        take_attendance = params.get('take_attendance', True)
+        if isinstance(take_attendance, str):
+            take_attendance = take_attendance.lower() not in ('false', '0', 'no')
+
+        session_data = None
+        if take_attendance:
+            cam_type = 'MOCK' if is_simulation else ('WEBCAM' if str(camera_source).isdigit() else 'RTSP')
+            session = self._get_or_create_active_session(
+                session_id=params.get('session_id'),
+                camera_type=cam_type,
+                camera_source=str(camera_source or '')
+            )
+
+            student_obj_map = {s['student_id']: s['student_obj'] for s in students_dataset}
+            now_str = timezone.now().strftime('%H:%M:%S')
+
+            # Record on first pending checkpoint if present so session_detail stays synced
+            cp = session.checkpoints.filter(status='PENDING').first() or session.checkpoints.first()
+            if cp is not None:
+                for det in ai_res.get('present_students_details', []):
+                    st_obj = student_obj_map.get(det['student_id'])
+                    if st_obj:
+                        CheckpointDetection.objects.update_or_create(
+                            checkpoint=cp,
+                            student=st_obj,
+                            defaults={
+                                'similarity_score': det['best_score'],
+                                'detection_confidence': det['detection_confidence'],
+                                'box_coordinates': det['bbox'],
+                                'frame_index': det['frame_index'],
+                            }
+                        )
+                cp.burst_frames_captured = ai_res['burst_frame_count']
+                cp.total_faces_detected = ai_res['total_faces_detected']
+                cp.unique_students_recognized = cp.detections.values('student').distinct().count()
+                if snapshot_rel_path:
+                    cp.summary_snapshot = snapshot_rel_path
+                cp.status = 'COMPLETED'
+                cp.executed_at = timezone.now()
+                cp.save()
+
+            # Mark recognized students PRESENT in AttendanceRecord immediately
+            for det in ai_res.get('present_students_details', []):
+                st_obj = student_obj_map.get(det['student_id'])
+                if not st_obj:
+                    continue
+                rec, _ = AttendanceRecord.objects.get_or_create(session=session, student=st_obj)
+                details = dict(rec.checkpoint_details or {})
+                details['last_capture_time'] = now_str
+                details['last_match_score'] = round(det['best_score'] * 100, 1)
+                if cp is not None:
+                    details[f"CP{cp.checkpoint_number}_{cp.target_minute}m"] = True
+                rec.checkpoint_details = details
+                rec.checkpoints_present_count = max(rec.checkpoints_present_count, 1)
+                if not rec.is_manually_overridden:
+                    rec.final_status = 'PRESENT'
+                rec.save()
+
+            records_qs = session.attendance_records.select_related('student').order_by('student__student_id')
+            session_data = {
+                'session_id': session.id,
+                'session_code': session.session_code,
+                'attendance_stats': session.get_attendance_statistics(),
+                'attendance_records': AttendanceRecordSerializer(records_qs, many=True).data,
+            }
+
+        resp_payload = {
             'success': True,
             'message': msg,
+            'is_simulation': is_simulation,
+            'camera_source': str(camera_source),
             'snapshot_url': snapshot_url,
             'total_faces': ai_res['total_faces_detected'],
+            'recognized_count': len(ai_res['present_student_ids']),
             'present_students': ai_res['present_students_details'],
             'present_student_ids': ai_res['present_student_ids'],
             'timestamp': timezone.now().strftime('%b %d, %Y - %I:%M:%S %p')
-        })
+        }
+        if session_data:
+            resp_payload.update(session_data)
+
+        return Response(resp_payload)

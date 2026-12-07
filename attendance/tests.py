@@ -527,3 +527,95 @@ class MultiImageEnrollmentAndMatchingTests(TestCase):
         self.assertEqual(del_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(student.face_samples.count(), 0)
         self.assertEqual(student.total_sample_count, 1)
+
+
+class SimpleCameraAndAttendanceFlowTests(TestCase):
+    """
+    Verifies the simple end-to-end flow:
+    1. Camera URL normalization & saving default camera config
+    2. Capture -> Compare -> Auto-record PRESENT attendance in DB
+    3. Direct raw JPEG POST (ESP32 upload) & multipart photo upload
+    4. Unreachable explicit camera returns clear 502 error instead of silent mock fallback
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.emb_alice = make_normalized_vector(dims=128, non_zero_idx=0)
+        dummy_file = SimpleUploadedFile("alice.jpg", b"\xff\xd8\xff\xe0", content_type="image/jpeg")
+        from attendance.models import Course, ClassSession, AttendanceRecord, CameraConfig
+        self.course = Course.objects.create(code="CSE-TEST", title="Test Course")
+        self.student = Student.objects.create(
+            student_id="STU-101",
+            name="Alice Test",
+            photo=dummy_file,
+            face_embedding=self.emb_alice,
+            is_active=True
+        )
+        self.course.students.add(self.student)
+        self.ClassSession = ClassSession
+        self.AttendanceRecord = AttendanceRecord
+        self.CameraConfig = CameraConfig
+
+    def test_camera_source_normalization_and_config_api(self):
+        from attendance.camera_service import CameraService
+        self.assertEqual(CameraService.normalize_source("192.168.43.50"), "http://192.168.43.50/capture")
+        self.assertEqual(CameraService.normalize_source("http://192.168.43.50"), "http://192.168.43.50/capture")
+        self.assertEqual(CameraService.normalize_source("http://192.168.43.50:81/stream"), "http://192.168.43.50:81/stream")
+
+        resp = self.client.post('/api/camera/config/', {'camera_source': '192.168.43.50'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.json()['camera_source'], 'http://192.168.43.50/capture')
+        self.assertEqual(self.CameraConfig.objects.filter(is_default=True).count(), 1)
+
+        get_resp = self.client.get('/api/camera/config/')
+        self.assertEqual(get_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(get_resp.json()['camera_source'], 'http://192.168.43.50/capture')
+
+    def test_instant_capture_records_attendance_in_db(self):
+        # Create dummy JPEG bytes
+        img = np.zeros((240, 320, 3), dtype=np.uint8)
+        ok, encoded = cv2.imencode('.jpg', img)
+        self.assertTrue(ok)
+        jpg_bytes = encoded.tobytes()
+
+        original_detect = face_engine.detect_faces
+        original_extract = face_engine.extract_embedding
+        try:
+            face_engine.detect_faces = lambda im, score_threshold=0.25: [
+                {'bbox': [60, 40, 80, 80], 'confidence': 0.95, 'landmarks': [], 'raw_face': 'f0'}
+            ]
+            face_engine.extract_embedding = lambda im, face: make_blended_unit_vector(0, 0.98, 4, 0.19)
+
+            resp = self.client.post(
+                '/api/camera/instant-capture/',
+                data=jpg_bytes,
+                content_type='image/jpeg'
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            data = resp.json()
+            self.assertTrue(data['success'])
+            self.assertEqual(data['recognized_count'], 1)
+            self.assertEqual(data['present_student_ids'], ['STU-101'])
+            self.assertEqual(data['attendance_stats']['present_count'], 1)
+
+            rec = self.AttendanceRecord.objects.get(student=self.student)
+            self.assertEqual(rec.effective_status, 'PRESENT')
+        finally:
+            face_engine.detect_faces = original_detect
+            face_engine.extract_embedding = original_extract
+
+    def test_unreachable_explicit_http_camera_returns_error(self):
+        from attendance.camera_service import CameraService
+        original_fetch = CameraService._fetch_http_snapshot
+        try:
+            CameraService._fetch_http_snapshot = staticmethod(lambda url, timeout=4.0: (None, f"Cannot reach {url}"))
+            resp = self.client.post(
+                '/api/camera/instant-capture/',
+                {'camera_source': 'http://192.0.2.99/capture'},
+                format='json'
+            )
+            self.assertEqual(resp.status_code, status.HTTP_502_BAD_GATEWAY)
+            self.assertFalse(resp.json()['success'])
+            self.assertIn('Cannot reach', resp.json()['message'])
+        finally:
+            CameraService._fetch_http_snapshot = original_fetch

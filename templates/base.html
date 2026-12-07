@@ -127,10 +127,9 @@
 
     <!-- Floating Shortcut Camera Button -->
     <div class="fixed bottom-6 left-6 z-40 flex items-center gap-2">
-        <button onclick="takeInstantPicture()" id="floating-snap-btn" class="group relative px-4 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-white font-bold text-sm shadow-2xl shadow-emerald-500/40 hover:scale-105 active:scale-95 transition-all flex items-center gap-2.5 cursor-pointer" title="Shortcut: Click or press 'C' key on your keyboard to snap">
+        <button onclick="takeInstantPicture()" id="floating-snap-btn" class="group relative px-4 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-white font-bold text-sm shadow-2xl shadow-emerald-500/40 hover:scale-105 active:scale-95 transition-all flex items-center gap-2.5 cursor-pointer" title="Click to capture and identify now">
             <i data-lucide="camera" class="w-5 h-5 group-hover:rotate-12 transition-transform"></i>
             <span>Snap & Identify</span>
-            <span class="px-2 py-0.5 rounded-lg bg-black/30 text-emerald-100 text-xs font-mono border border-white/20">Press C</span>
         </button>
     </div>
 
@@ -182,30 +181,37 @@
             showToast("Camera engaged! Taking picture & identifying faces...", "info");
 
             try {
+                const camInput = document.getElementById('quick-camera-source');
+                const payload = camInput && camInput.value.trim() ? {camera_source: camInput.value.trim()} : {};
                 const resp = await fetch('/api/camera/instant-capture/', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({})
+                    body: JSON.stringify(payload)
                 });
                 const data = await resp.json();
                 if (resp.ok && data.success) {
-                    showToast("Picture captured successfully!", "success");
-                    document.getElementById('instant-snap-img').src = data.snapshot_url + '?t=' + new Date().getTime();
-                    document.getElementById('instant-snap-download').href = data.snapshot_url;
-                    document.getElementById('instant-snap-timestamp').innerText = data.timestamp;
+                    showToast(`Captured! ${data.recognized_count || 0} student(s) marked PRESENT.`, "success");
+                    if (data.snapshot_url) {
+                        document.getElementById('instant-snap-img').src = data.snapshot_url + '?t=' + new Date().getTime();
+                        document.getElementById('instant-snap-download').href = data.snapshot_url;
+                    }
+                    document.getElementById('instant-snap-timestamp').innerText = data.timestamp + (data.session_code ? ` • Session: ${data.session_code}` : '');
 
                     let resHtml = `<span class="font-bold text-white">${data.total_faces} Face(s) Detected</span> • `;
                     if (data.present_students && data.present_students.length > 0) {
-                        const names = data.present_students.map(s => `<span class="text-emerald-400 font-semibold">${s.name} (${s.student_id})</span>`).join(', ');
-                        resHtml += `Verified Present: ${names}`;
+                        const names = data.present_students.map(s => `<span class="text-emerald-400 font-semibold">${s.name} (${s.student_id}, ${Math.round((s.best_score || 0) * 100)}%)</span>`).join(', ');
+                        resHtml += `Marked PRESENT: ${names}`;
                     } else {
                         resHtml += `<span class="text-amber-400 font-medium">No registered student match (Unregistered Person)</span>`;
                     }
                     document.getElementById('instant-snap-results').innerHTML = resHtml;
                     document.getElementById('instant-snap-modal').classList.remove('hidden');
+                    if (typeof window.applyCaptureResultToDashboard === 'function') {
+                        window.applyCaptureResultToDashboard(data);
+                    }
                     lucide.createIcons();
                 } else {
-                    showToast("Camera error: " + (data.message || "Failed to capture"), "error");
+                    showToast("Camera error: " + (data.message || "Failed to capture"), "error", 6000);
                 }
             } catch (e) {
                 showToast("Network error: " + e.message, "error");
@@ -219,18 +225,6 @@
         function closeInstantModal() {
             document.getElementById('instant-snap-modal').classList.add('hidden');
         }
-
-        // Global Keyboard Shortcut: Press 'C' key on keyboard to snap and identify
-        document.addEventListener('keydown', (e) => {
-            const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
-            if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') {
-                return; // Do not trigger when typing into form fields
-            }
-            if (e.key === 'c' || e.key === 'C') {
-                e.preventDefault();
-                takeInstantPicture();
-            }
-        });
 
         function showToast(message, type = 'success', duration = 4000) {
             const container = document.getElementById('toast-container');

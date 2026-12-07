@@ -1,10 +1,12 @@
+import os
+from django.conf import settings
 from django.shortcuts import render, get_object_or_404, redirect
 from django.utils import timezone
-from .models import Student, Course, ClassSession, Checkpoint, AttendanceRecord
+from .models import Student, Course, ClassSession, Checkpoint, AttendanceRecord, CameraConfig
 
 def dashboard_home(request):
     """
-    Teacher Dashboard Home view.
+    Teacher Dashboard Home view with simple 1-click camera capture & attendance table.
     """
     total_students = Student.objects.filter(is_active=True).count()
     total_courses = Course.objects.count()
@@ -15,12 +17,44 @@ def dashboard_home(request):
         is_manually_overridden=False
     ).select_related('student', 'session')[:10]
 
+    default_camera = CameraConfig.objects.filter(is_default=True).first() or CameraConfig.objects.first()
+    camera_source = default_camera.rtsp_url if default_camera else ''
+
+    # Current session for quick attendance table on dashboard
+    current_session = active_sessions.first() or recent_sessions.first()
+    current_records = []
+    current_stats = {'total_enrolled': total_students, 'present_count': 0, 'flagged_count': 0, 'absent_count': total_students, 'attendance_rate': 0.0}
+    if current_session:
+        current_records = current_session.attendance_records.select_related('student').order_by('student__student_id')
+        current_stats = current_session.get_attendance_statistics()
+
+    # Check latest saved snapshot if any
+    last_snapshot_url = None
+    burst_dir = os.path.join(settings.MEDIA_ROOT, 'burst_pictures')
+    if os.path.exists(burst_dir):
+        snaps = sorted(
+            [f for f in os.listdir(burst_dir) if f.lower().endswith('.jpg')],
+            key=lambda f: os.path.getmtime(os.path.join(burst_dir, f)),
+            reverse=True
+        )
+        if snaps:
+            last_snapshot_url = f"/media/burst_pictures/{snaps[0]}"
+
+    students = Student.objects.filter(is_active=True).prefetch_related('face_samples').order_by('student_id')
+
     context = {
         'total_students': total_students,
+        'students': students,
         'total_courses': total_courses,
         'active_sessions': active_sessions,
         'recent_sessions': recent_sessions,
         'flagged_records': flagged_records,
+        'default_camera': default_camera,
+        'camera_source': camera_source,
+        'current_session': current_session,
+        'current_records': current_records,
+        'current_stats': current_stats,
+        'last_snapshot_url': last_snapshot_url,
         'current_time': timezone.now()
     }
     return render(request, 'dashboard/index.html', context)
@@ -72,6 +106,7 @@ def students_list(request):
 
 def camera_setup(request):
     """
-    Hardware and RTSP Camera Configuration guide & live stream tester.
+    Hardware, ESP32-WROVER-DEV, and RTSP Camera Configuration guide & live stream tester.
     """
-    return render(request, 'dashboard/camera_setup.html')
+    default_camera = CameraConfig.objects.filter(is_default=True).first() or CameraConfig.objects.first()
+    return render(request, 'dashboard/camera_setup.html', {'default_camera': default_camera})

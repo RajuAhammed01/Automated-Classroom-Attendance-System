@@ -288,7 +288,12 @@ class ClassSession(models.Model):
             record.checkpoint_details = cp_results
 
             # Apply Attendance Threshold Rules
-            if present_count >= 2:
+            # For single-checkpoint / quick-capture sessions, 1 detection = PRESENT.
+            # For multi-checkpoint sessions (2+ checkpoints), 2+ = PRESENT, 1 = FLAGGED.
+            total_cps = checkpoints.count()
+            if total_cps <= 1:
+                auto_status = 'PRESENT' if present_count >= 1 else 'ABSENT'
+            elif present_count >= 2:
                 auto_status = 'PRESENT'
             elif present_count == 1:
                 auto_status = 'FLAGGED'

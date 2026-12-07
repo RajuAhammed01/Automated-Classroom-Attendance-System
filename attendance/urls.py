@@ -22,5 +22,6 @@ urlpatterns = [
     path('api/checkpoints/<int:checkpoint_id>/trigger/', api_views.CheckpointTriggerView.as_view(), name='api_checkpoint_trigger'),
     path('api/attendance/<int:record_id>/override/', api_views.ManualAttendanceOverrideView.as_view(), name='api_attendance_override'),
     path('api/camera/test/', api_views.CameraTestView.as_view(), name='api_camera_test'),
+    path('api/camera/config/', api_views.CameraConfigView.as_view(), name='api_camera_config'),
     path('api/camera/instant-capture/', api_views.InstantCameraCaptureView.as_view(), name='api_instant_capture'),
 ]

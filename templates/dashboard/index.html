@@ -12,22 +12,171 @@
                 Teacher Dashboard
             </h1>
             <p class="text-slate-400 mt-1">
-                Automated 3-checkpoint camera verification for anti-proxy classroom attendance.
+                Connect your ESP32 / webcam, capture an image, compare faces with the database, and record attendance in one click.
             </p>
         </div>
         <div class="flex items-center gap-3 flex-wrap">
-            <button onclick="takeInstantPicture()" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-semibold shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-2 cursor-pointer hover:scale-105 active:scale-95" title="Take a picture right now with the camera and verify who is present">
+            <button onclick="toggleLiveDetection()" id="hero-live-btn" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white font-semibold shadow-lg shadow-cyan-500/20 transition-all flex items-center gap-2 cursor-pointer" title="Continuously detect faces live and automatically mark present">
+                <i data-lucide="radio" class="w-5 h-5"></i>
+                <span id="hero-live-text">Start Live Detection</span>
+            </button>
+            <button onclick="captureAndTakeAttendance()" id="hero-capture-btn" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-2 cursor-pointer" title="Capture a single burst, match faces, and mark attendance">
                 <i data-lucide="camera" class="w-5 h-5"></i>
-                Take Picture Now
+                <span>Capture Once</span>
+            </button>
+            <button onclick="openEnroll3Modal()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-emerald-500/40 font-semibold transition-colors flex items-center gap-2 cursor-pointer" title="Enroll 3 face photos for yourself or a student">
+                <i data-lucide="layers" class="w-4 h-4 text-emerald-400"></i>
+                Enroll 3 Photos
             </button>
             <button onclick="document.getElementById('new-session-modal').classList.remove('hidden')" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold transition-colors flex items-center gap-2">
-                <i data-lucide="plus-circle" class="w-5 h-5 text-emerald-400"></i>
-                Start New Session
+                <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i>
+                New Session
             </button>
-            <a href="{% url 'students_list' %}" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium transition-colors flex items-center gap-2">
-                <i data-lucide="user-plus" class="w-4 h-4 text-emerald-400"></i>
-                Add Student
-            </a>
+        </div>
+    </div>
+
+    <!-- Simple 3-Step Live Capture & Attendance Workspace -->
+    <div class="bg-slate-800/60 border border-emerald-500/30 rounded-2xl p-6 shadow-xl space-y-5">
+        <!-- Camera Connection Bar -->
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-700/60">
+            <div class="flex-grow">
+                <div class="flex items-center gap-2 mb-1.5">
+                    <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[11px] font-bold uppercase tracking-wider">Step 1</span>
+                    <label for="quick-camera-source" class="text-sm font-bold text-white">Camera Source (ESP32 IP / URL, Webcam, or Simulator)</label>
+                    <span id="cam-status-pill" class="text-xs px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 border border-slate-700">
+                        {% if camera_source %}Saved: {{ camera_source }}{% else %}Not configured (uses Simulator){% endif %}
+                    </span>
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <input type="text" id="quick-camera-source" value="{{ camera_source|default:'MOCK' }}" placeholder="e.g. http://192.168.43.50/capture  or  0  or  MOCK" class="flex-grow bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500">
+                    <button type="button" onclick="saveAndTestCamera()" id="save-cam-btn" class="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer">
+                        <i data-lucide="plug-zap" class="w-4 h-4 text-emerald-400"></i> Test & Save Camera
+                    </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-3 mt-2 text-xs text-slate-400">
+                    <span>Quick presets:</span>
+                    <button type="button" onclick="setCamPreset('http://192.168.43.50/capture')" class="text-emerald-400 hover:underline font-mono">ESP32 /capture</button>
+                    <button type="button" onclick="setCamPreset('http://192.168.43.50:81/stream')" class="text-cyan-400 hover:underline font-mono">ESP32 :81/stream</button>
+                    <button type="button" onclick="setCamPreset('0')" class="text-slate-300 hover:underline font-mono">Laptop Webcam (0)</button>
+                    <button type="button" onclick="setCamPreset('MOCK')" class="text-purple-400 hover:underline font-mono">Demo Simulator (MOCK)</button>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2.5 flex-wrap lg:self-end">
+                <input type="file" id="upload-photo-input" accept="image/*" class="hidden" onchange="uploadPhotoForAttendance(this)">
+                <button type="button" onclick="document.getElementById('upload-photo-input').click()" class="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium text-xs transition-colors flex items-center gap-1.5 cursor-pointer" title="Compare an uploaded photo file against the student database">
+                    <i data-lucide="upload" class="w-4 h-4 text-cyan-400"></i> Upload Photo
+                </button>
+                <button type="button" onclick="captureAndTakeAttendance()" id="workspace-capture-btn" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs tracking-wide shadow-lg shadow-emerald-600/30 transition-all flex items-center gap-2 cursor-pointer">
+                    <i data-lucide="scan-face" class="w-4 h-4"></i> Capture Once
+                </button>
+                <button type="button" onclick="toggleLiveDetection()" id="workspace-live-btn" class="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs tracking-wide shadow-lg shadow-cyan-600/30 transition-all flex items-center gap-2 cursor-pointer">
+                    <i data-lucide="radio" class="w-4 h-4"></i> <span id="workspace-live-text">Start Live Auto-Detect</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Side-by-Side: Captured Photo Result + Live Attendance Sheet -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- Left: Captured Snapshot & Match Summary -->
+            <div class="lg:col-span-5 flex flex-col gap-3">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400">Step 2</span>
+                        Captured Image & Face Comparison
+                    </span>
+                    <span id="capture-meta-badge" class="text-[11px] text-slate-400 font-mono"></span>
+                </div>
+
+                <div class="rounded-xl bg-slate-950 border border-slate-700/80 overflow-hidden min-h-[260px] flex items-center justify-center relative">
+                    <div id="live-detect-badge" class="hidden absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full bg-red-600/90 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-lg">
+                        <span class="w-2 h-2 rounded-full bg-white animate-ping"></span> LIVE DETECTING
+                    </div>
+                    <img id="dashboard-capture-img" src="{% if last_snapshot_url %}{{ last_snapshot_url }}{% endif %}" class="w-full max-h-[340px] object-contain {% if not last_snapshot_url %}hidden{% endif %}" alt="Latest Attendance Capture">
+                    <div id="dashboard-capture-placeholder" class="text-center p-6 text-slate-500 text-xs {% if last_snapshot_url %}hidden{% endif %}">
+                        <i data-lucide="camera" class="w-10 h-10 mx-auto mb-2 text-slate-600"></i>
+                        <p class="font-medium text-slate-400">No photo captured yet.</p>
+                        <p class="mt-1">Click <strong class="text-emerald-400">Capture, Compare & Mark Present</strong> (or press the physical ESP32 button).</p>
+                    </div>
+                </div>
+
+                <div id="capture-match-summary" class="p-3 rounded-xl bg-slate-900/80 border border-slate-700/60 text-xs text-slate-300">
+                    Ready to capture and compare against <strong class="text-white">{{ total_students }}</strong> registered students.
+                </div>
+            </div>
+
+            <!-- Right: Today's Live Attendance Sheet -->
+            <div class="lg:col-span-7 flex flex-col gap-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[11px] font-bold uppercase tracking-wider">Step 3</span>
+                        <span class="text-sm font-bold text-white">Attendance Sheet</span>
+                        <span id="dash-session-label" class="text-xs font-mono text-slate-400">
+                            {% if current_session %}({{ current_session.session_code }}){% else %}(Auto-created on first capture){% endif %}
+                        </span>
+                    </div>
+                    <div class="flex items-center gap-2 text-xs">
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-bold">
+                            Present: <span id="dash-present-count">{{ current_stats.present_count }}</span>
+                        </span>
+                        <span class="px-2.5 py-1 rounded-lg bg-red-500/10 text-red-400 border border-red-500/30 font-bold">
+                            Absent: <span id="dash-absent-count">{{ current_stats.absent_count }}</span>
+                        </span>
+                        {% if current_session %}
+                        <a id="dash-export-csv" href="/api/sessions/{{ current_session.id }}/export-csv/" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium inline-flex items-center gap-1">
+                            <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i> CSV
+                        </a>
+                        {% else %}
+                        <a id="dash-export-csv" href="#" class="hidden px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium inline-flex items-center gap-1">
+                            <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i> CSV
+                        </a>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="overflow-y-auto max-h-[380px] rounded-xl border border-slate-700/60 bg-slate-900/50">
+                    <table class="w-full text-left text-xs text-slate-300">
+                        <thead class="text-[11px] uppercase bg-slate-900 text-slate-400 sticky top-0 border-b border-slate-700/60">
+                            <tr>
+                                <th class="px-3.5 py-2.5">Student</th>
+                                <th class="px-3 py-2.5">ID</th>
+                                <th class="px-3 py-2.5 text-center">Status</th>
+                                <th class="px-3 py-2.5 text-right">Quick Toggle</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dash-attendance-tbody" class="divide-y divide-slate-800">
+                            {% for rec in current_records %}
+                            <tr class="hover:bg-slate-800/40">
+                                <td class="px-3.5 py-2 font-medium text-white">{{ rec.student.name }}</td>
+                                <td class="px-3 py-2 font-mono text-slate-400">{{ rec.student.student_id }}</td>
+                                <td class="px-3 py-2 text-center">
+                                    {% if rec.effective_status == 'PRESENT' %}
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">PRESENT</span>
+                                    {% elif rec.effective_status == 'FLAGGED' %}
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">FLAGGED</span>
+                                    {% else %}
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/10 text-red-400 border border-red-500/30">ABSENT</span>
+                                    {% endif %}
+                                </td>
+                                <td class="px-3 py-2 text-right">
+                                    {% if rec.effective_status == 'PRESENT' %}
+                                    <button onclick="quickSetStatus('{{ rec.id }}', 'ABSENT')" class="px-2 py-1 rounded bg-slate-800 hover:bg-red-900/40 text-slate-300 hover:text-red-300 border border-slate-700 text-[11px] cursor-pointer">Mark Absent</button>
+                                    {% else %}
+                                    <button onclick="quickSetStatus('{{ rec.id }}', 'PRESENT')" class="px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-[11px] cursor-pointer">Mark Present</button>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="4" class="px-4 py-8 text-center text-slate-500">
+                                    Click <strong>Capture, Compare & Mark Present</strong> to start today's attendance sheet.
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -360,10 +509,544 @@
         </form>
     </div>
 </div>
+
+<!-- Enroll 3 Reference Photos Modal -->
+<div id="enroll-3-modal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center hidden p-4 overflow-y-auto">
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 shadow-2xl relative my-8">
+        <button onclick="closeEnroll3Modal()" class="absolute top-5 right-5 text-slate-400 hover:text-white">
+            <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+
+        <h3 class="text-xl font-bold text-white flex items-center gap-2">
+            <i data-lucide="layers" class="w-5 h-5 text-emerald-400"></i>
+            Enroll 3 Face Photos for Recognition
+        </h3>
+        <p class="text-xs text-slate-400 mt-1">
+            Add 3 photos (Front, Left, Right) from your ESP32 camera, webcam, or files so live detection recognizes you reliably.
+        </p>
+
+        <!-- Student Selector or New Student -->
+        <div class="mt-4 p-4 rounded-xl bg-slate-900/70 border border-slate-700/60 space-y-3">
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="setEnrollMode('existing')" id="enroll-tab-existing" class="px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-600 text-white cursor-pointer">Select Existing Student</button>
+                <button type="button" onclick="setEnrollMode('new')" id="enroll-tab-new" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-700 text-slate-300 cursor-pointer">+ Add New Student</button>
+            </div>
+
+            <div id="enroll-existing-box">
+                <select id="enroll-student-select" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+                    {% for st in students %}
+                    <option value="{{ st.id }}">{{ st.student_id }} — {{ st.name }} ({{ st.total_sample_count }} photo{{ st.total_sample_count|pluralize }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div id="enroll-new-box" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input type="text" id="enroll-new-id" placeholder="Student ID (e.g. 242014999)" class="bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500">
+                <input type="text" id="enroll-new-name" placeholder="Full Name (e.g. Your Name)" class="bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+            </div>
+        </div>
+
+        <!-- Bulk 3-File Shortcut -->
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-300">Snap from connected camera (<span id="enroll-cam-label" class="font-mono text-emerald-400"></span>) or pick files:</span>
+            <div>
+                <input type="file" id="enroll-bulk-files" accept="image/*" multiple class="hidden" onchange="enrollBulk3Files(this)">
+                <button type="button" onclick="document.getElementById('enroll-bulk-files').click()" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                    <i data-lucide="folder-up" class="w-3.5 h-3.5"></i> Upload 3 Files at Once
+                </button>
+            </div>
+        </div>
+
+        <!-- 3 Photo Slots -->
+        <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-700 flex flex-col gap-2 text-center" id="slot-card-1">
+                <div class="text-xs font-bold text-white">1. Front View</div>
+                <div class="text-[11px] text-slate-400" id="slot-status-1">Not added yet</div>
+                <button type="button" onclick="snapSlotFromCamera(1, 'FRONTAL')" class="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer">Snap from Camera</button>
+                <input type="file" id="slot-file-1" accept="image/*" class="hidden" onchange="uploadSlotFile(1, 'FRONTAL', this)">
+                <button type="button" onclick="document.getElementById('slot-file-1').click()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] border border-slate-700 cursor-pointer">Choose File</button>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-700 flex flex-col gap-2 text-center" id="slot-card-2">
+                <div class="text-xs font-bold text-white">2. Left Angle (~30°)</div>
+                <div class="text-[11px] text-slate-400" id="slot-status-2">Not added yet</div>
+                <button type="button" onclick="snapSlotFromCamera(2, 'LEFT')" class="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer">Snap from Camera</button>
+                <input type="file" id="slot-file-2" accept="image/*" class="hidden" onchange="uploadSlotFile(2, 'LEFT', this)">
+                <button type="button" onclick="document.getElementById('slot-file-2').click()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] border border-slate-700 cursor-pointer">Choose File</button>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-700 flex flex-col gap-2 text-center" id="slot-card-3">
+                <div class="text-xs font-bold text-white">3. Right Angle (~30°)</div>
+                <div class="text-[11px] text-slate-400" id="slot-status-3">Not added yet</div>
+                <button type="button" onclick="snapSlotFromCamera(3, 'RIGHT')" class="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer">Snap from Camera</button>
+                <input type="file" id="slot-file-3" accept="image/*" class="hidden" onchange="uploadSlotFile(3, 'RIGHT', this)">
+                <button type="button" onclick="document.getElementById('slot-file-3').click()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] border border-slate-700 cursor-pointer">Choose File</button>
+            </div>
+        </div>
+
+        <div id="enroll-3-feedback" class="hidden mt-3 p-3 rounded-xl text-xs"></div>
+
+        <div class="mt-4 pt-3 border-t border-slate-700/60 flex justify-end">
+            <button type="button" onclick="closeEnroll3Modal()" class="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold cursor-pointer">Done</button>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
+    function setCamPreset(val) {
+        document.getElementById('quick-camera-source').value = val;
+    }
+
+    async function saveAndTestCamera() {
+        const src = document.getElementById('quick-camera-source').value.trim();
+        const btn = document.getElementById('save-cam-btn');
+        const pill = document.getElementById('cam-status-pill');
+        if (!src) {
+            showToast("Please enter an ESP32 IP/URL, '0' for webcam, or 'MOCK'.", "error");
+            return;
+        }
+        btn.disabled = true;
+        btn.innerHTML = `<span class="animate-spin inline-block">⌛</span> Testing...`;
+
+        try {
+            const testResp = await fetch('/api/camera/test/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({camera_source: src})
+            });
+            const testData = await testResp.json();
+
+            const saveResp = await fetch('/api/camera/config/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({camera_source: src})
+            });
+            const saveData = await saveResp.json();
+
+            if (saveResp.ok && saveData.camera_source) {
+                document.getElementById('quick-camera-source').value = saveData.camera_source;
+            }
+
+            if (testData.success) {
+                pill.className = "text-xs px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+                pill.innerText = "Connected & Saved";
+                showToast(testData.message, "success");
+            } else {
+                pill.className = "text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30";
+                pill.innerText = "Saved (Camera Unreachable)";
+                showToast("Saved URL, but test failed: " + testData.message, "error", 6000);
+            }
+        } catch (err) {
+            showToast("Network error: " + err.message, "error");
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = `<i data-lucide="plug-zap" class="w-4 h-4 text-emerald-400"></i> Test & Save Camera`;
+            lucide.createIcons();
+        }
+    }
+
+    window.applyCaptureResultToDashboard = function(data) {
+        if (data.snapshot_url) {
+            const img = document.getElementById('dashboard-capture-img');
+            const ph = document.getElementById('dashboard-capture-placeholder');
+            img.src = data.snapshot_url + '?t=' + new Date().getTime();
+            img.classList.remove('hidden');
+            if (ph) ph.classList.add('hidden');
+        }
+
+        const meta = document.getElementById('capture-meta-badge');
+        if (meta) {
+            meta.innerText = (data.is_simulation ? 'Simulator • ' : 'Live Camera • ') + (data.timestamp || '');
+        }
+
+        const summary = document.getElementById('capture-match-summary');
+        if (summary) {
+            if (data.present_students && data.present_students.length > 0) {
+                const list = data.present_students.map(s =>
+                    `<span class="inline-block px-2 py-0.5 m-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">${s.name} (${s.student_id} • ${Math.round((s.best_score || 0)*100)}%)</span>`
+                ).join(' ');
+                summary.innerHTML = `<div class="font-bold text-white mb-1">${data.total_faces} face(s) detected — ${data.recognized_count} marked PRESENT:</div>${list}`;
+            } else {
+                summary.innerHTML = `<span class="text-amber-400 font-semibold">${data.total_faces} face(s) detected, but no enrolled student matched above threshold.</span>`;
+            }
+        }
+
+        if (data.session_code) {
+            document.getElementById('dash-session-label').innerText = `(${data.session_code})`;
+        }
+        if (data.session_id) {
+            const csvLink = document.getElementById('dash-export-csv');
+            if (csvLink) {
+                csvLink.href = `/api/sessions/${data.session_id}/export-csv/`;
+                csvLink.classList.remove('hidden');
+            }
+        }
+        if (data.attendance_stats) {
+            document.getElementById('dash-present-count').innerText = data.attendance_stats.present_count;
+            document.getElementById('dash-absent-count').innerText = data.attendance_stats.absent_count;
+        }
+        if (data.attendance_records) {
+            const tbody = document.getElementById('dash-attendance-tbody');
+            tbody.innerHTML = data.attendance_records.map(rec => {
+                const st = rec.effective_status;
+                let badge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/10 text-red-400 border border-red-500/30">ABSENT</span>';
+                let btn = `<button onclick="quickSetStatus('${rec.id}', 'PRESENT')" class="px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-[11px] cursor-pointer">Mark Present</button>`;
+                if (st === 'PRESENT') {
+                    badge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">PRESENT</span>';
+                    btn = `<button onclick="quickSetStatus('${rec.id}', 'ABSENT')" class="px-2 py-1 rounded bg-slate-800 hover:bg-red-900/40 text-slate-300 hover:text-red-300 border border-slate-700 text-[11px] cursor-pointer">Mark Absent</button>`;
+                } else if (st === 'FLAGGED') {
+                    badge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">FLAGGED</span>';
+                }
+                return `<tr class="hover:bg-slate-800/40">
+                    <td class="px-3.5 py-2 font-medium text-white">${rec.student_name}</td>
+                    <td class="px-3 py-2 font-mono text-slate-400">${rec.student_id}</td>
+                    <td class="px-3 py-2 text-center">${badge}</td>
+                    <td class="px-3 py-2 text-right">${btn}</td>
+                </tr>`;
+            }).join('');
+        }
+    };
+
+    let liveDetectionActive = false;
+    let liveLoopTimer = null;
+
+    function updateLiveButtons(active) {
+        const badge = document.getElementById('live-detect-badge');
+        const hBtn = document.getElementById('hero-live-btn');
+        const hTxt = document.getElementById('hero-live-text');
+        const wBtn = document.getElementById('workspace-live-btn');
+        const wTxt = document.getElementById('workspace-live-text');
+        if (active) {
+            if (badge) badge.classList.remove('hidden');
+            if (hTxt) hTxt.innerText = 'Stop Live Detection';
+            if (wTxt) wTxt.innerText = 'Stop Live Auto-Detect';
+            if (hBtn) hBtn.className = 'px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold shadow-lg shadow-red-500/20 transition-all flex items-center gap-2 cursor-pointer';
+            if (wBtn) wBtn.className = 'px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs tracking-wide shadow-lg shadow-red-600/30 transition-all flex items-center gap-2 cursor-pointer';
+        } else {
+            if (badge) badge.classList.add('hidden');
+            if (hTxt) hTxt.innerText = 'Start Live Detection';
+            if (wTxt) wTxt.innerText = 'Start Live Auto-Detect';
+            if (hBtn) hBtn.className = 'px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-white font-semibold shadow-lg shadow-cyan-500/20 transition-all flex items-center gap-2 cursor-pointer';
+            if (wBtn) wBtn.className = 'px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs tracking-wide shadow-lg shadow-cyan-600/30 transition-all flex items-center gap-2 cursor-pointer';
+        }
+    }
+
+    async function runLiveTick() {
+        if (!liveDetectionActive) return;
+        const src = document.getElementById('quick-camera-source').value.trim() || 'MOCK';
+        try {
+            const resp = await fetch('/api/camera/instant-capture/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({camera_source: src, take_attendance: true, live_mode: true})
+            });
+            const data = await resp.json();
+            if (!liveDetectionActive) return;
+            if (resp.ok && data.success) {
+                window.applyCaptureResultToDashboard(data);
+                liveLoopTimer = setTimeout(runLiveTick, 1200);
+            } else {
+                liveDetectionActive = false;
+                updateLiveButtons(false);
+                showToast("Live detection stopped: " + (data.message || "Camera unreachable"), "error", 6000);
+            }
+        } catch (err) {
+            if (!liveDetectionActive) return;
+            liveDetectionActive = false;
+            updateLiveButtons(false);
+            showToast("Live detection error: " + err.message, "error");
+        }
+    }
+
+    function toggleLiveDetection() {
+        if (liveDetectionActive) {
+            liveDetectionActive = false;
+            if (liveLoopTimer) clearTimeout(liveLoopTimer);
+            updateLiveButtons(false);
+            showToast("Live detection stopped.", "info", 2000);
+        } else {
+            liveDetectionActive = true;
+            updateLiveButtons(true);
+            showToast("Live detection started! Recognized students will be marked PRESENT automatically.", "success");
+            runLiveTick();
+        }
+    }
+
+    // --- Enroll 3 Reference Photos Modal ---
+    let enrollMode = 'existing';
+
+    function openEnroll3Modal() {
+        const camSrc = document.getElementById('quick-camera-source').value.trim() || '0';
+        document.getElementById('enroll-cam-label').innerText = camSrc;
+        document.getElementById('enroll-3-feedback').classList.add('hidden');
+        document.getElementById('enroll-3-modal').classList.remove('hidden');
+        lucide.createIcons();
+    }
+
+    function closeEnroll3Modal() {
+        document.getElementById('enroll-3-modal').classList.add('hidden');
+    }
+
+    function setEnrollMode(mode) {
+        enrollMode = mode;
+        if (mode === 'existing') {
+            document.getElementById('enroll-existing-box').classList.remove('hidden');
+            document.getElementById('enroll-new-box').classList.add('hidden');
+            document.getElementById('enroll-tab-existing').className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-600 text-white cursor-pointer';
+            document.getElementById('enroll-tab-new').className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-slate-700 text-slate-300 cursor-pointer';
+        } else {
+            document.getElementById('enroll-existing-box').classList.add('hidden');
+            document.getElementById('enroll-new-box').classList.remove('hidden');
+            document.getElementById('enroll-tab-new').className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-600 text-white cursor-pointer';
+            document.getElementById('enroll-tab-existing').className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-slate-700 text-slate-300 cursor-pointer';
+        }
+    }
+
+    function showEnrollFeedback(msg, isError = false) {
+        const box = document.getElementById('enroll-3-feedback');
+        box.classList.remove('hidden');
+        box.className = isError
+            ? 'mt-3 p-3 rounded-xl text-xs bg-rose-500/10 border border-rose-500/30 text-rose-300'
+            : 'mt-3 p-3 rounded-xl text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-300';
+        box.innerText = msg;
+    }
+
+    async function ensureTargetStudentDbId(firstPhotoFile = null) {
+        if (enrollMode === 'existing') {
+            return document.getElementById('enroll-student-select').value;
+        }
+        const sid = document.getElementById('enroll-new-id').value.trim();
+        const sname = document.getElementById('enroll-new-name').value.trim();
+        if (!sid || !sname) {
+            throw new Error("Please enter both Student ID and Full Name first.");
+        }
+        let photoBlob = firstPhotoFile;
+        if (!photoBlob) {
+            const camSrc = document.getElementById('quick-camera-source').value.trim() || '0';
+            // Grab a frame first by calling snap or creating via student API requires a file
+            throw new Error("For a brand new student, please choose File 1 (or Upload 3 Files at Once) for Photo 1, then Snap/Upload Photos 2 & 3.");
+        }
+        const fd = new FormData();
+        fd.append('student_id', sid);
+        fd.append('name', sname);
+        fd.append('roll_number', sid);
+        fd.append('photo', photoBlob, `${sid}.jpg`);
+        const resp = await fetch('/api/students/', {method: 'POST', body: fd});
+        const data = await resp.json();
+        if (!resp.ok) {
+            throw new Error(JSON.stringify(data));
+        }
+        const opt = document.createElement('option');
+        opt.value = data.id;
+        opt.text = `${sid} — ${sname} (1 photo)`;
+        opt.selected = true;
+        document.getElementById('enroll-student-select').appendChild(opt);
+        setEnrollMode('existing');
+        return data.id;
+    }
+
+    async function snapSlotFromCamera(slotNum, angleLabel) {
+        const statusEl = document.getElementById(`slot-status-${slotNum}`);
+        const camSrc = document.getElementById('quick-camera-source').value.trim() || '0';
+        statusEl.innerText = "Snapping...";
+        try {
+            if (enrollMode === 'new') {
+                const sid = document.getElementById('enroll-new-id').value.trim();
+                const sname = document.getElementById('enroll-new-name').value.trim();
+                if (!sid || !sname) {
+                    throw new Error("Enter Student ID & Full Name first.");
+                }
+                const createResp = await fetch('/api/students/', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        student_id: sid,
+                        name: sname,
+                        roll_number: sid,
+                        use_camera: true,
+                        camera_source: camSrc
+                    })
+                });
+                const createData = await createResp.json();
+                if (!createResp.ok) {
+                    throw new Error(createData.error || JSON.stringify(createData));
+                }
+                const opt = document.createElement('option');
+                opt.value = createData.id;
+                opt.text = `${sid} — ${sname} (1 photo)`;
+                opt.selected = true;
+                document.getElementById('enroll-student-select').appendChild(opt);
+                setEnrollMode('existing');
+                statusEl.innerHTML = `<span class="text-emerald-400 font-bold">✓ Enrolled!</span>`;
+                showEnrollFeedback(`Created ${sname} & enrolled Photo ${slotNum}! Now snap Photos 2 & 3.`);
+                return;
+            }
+
+            const studentDbId = document.getElementById('enroll-student-select').value;
+            const resp = await fetch(`/api/students/${studentDbId}/add-face-sample/`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({use_camera: true, camera_source: camSrc, angle_label: angleLabel})
+            });
+            const data = await resp.json();
+            if (resp.ok) {
+                statusEl.innerHTML = `<span class="text-emerald-400 font-bold">✓ Enrolled (${data.total_samples} total)</span>`;
+                showEnrollFeedback(`Photo ${slotNum} verified & stored in database!`);
+            } else {
+                statusEl.innerHTML = `<span class="text-rose-400">Failed</span>`;
+                showEnrollFeedback(data.error || "Quality check failed", true);
+            }
+        } catch (err) {
+            statusEl.innerHTML = `<span class="text-rose-400">Error</span>`;
+            showEnrollFeedback(err.message, true);
+        }
+    }
+
+    async function uploadSlotFile(slotNum, angleLabel, input) {
+        if (!input.files || !input.files[0]) return;
+        const file = input.files[0];
+        const statusEl = document.getElementById(`slot-status-${slotNum}`);
+        statusEl.innerText = "Uploading...";
+        try {
+            if (enrollMode === 'new') {
+                await ensureTargetStudentDbId(file);
+                statusEl.innerHTML = `<span class="text-emerald-400 font-bold">✓ Enrolled!</span>`;
+                showEnrollFeedback(`Created student & enrolled Photo ${slotNum}!`);
+                return;
+            }
+            const studentDbId = document.getElementById('enroll-student-select').value;
+            const fd = new FormData();
+            fd.append('photo', file);
+            fd.append('angle_label', angleLabel);
+            const resp = await fetch(`/api/students/${studentDbId}/add-face-sample/`, {method: 'POST', body: fd});
+            const data = await resp.json();
+            if (resp.ok) {
+                statusEl.innerHTML = `<span class="text-emerald-400 font-bold">✓ Enrolled (${data.total_samples} total)</span>`;
+                showEnrollFeedback(`Photo ${slotNum} verified & stored in database!`);
+            } else {
+                statusEl.innerHTML = `<span class="text-rose-400">Failed</span>`;
+                showEnrollFeedback(data.error || "Quality check failed", true);
+            }
+        } catch (err) {
+            statusEl.innerHTML = `<span class="text-rose-400">Error</span>`;
+            showEnrollFeedback(err.message, true);
+        } finally {
+            input.value = '';
+        }
+    }
+
+    async function enrollBulk3Files(input) {
+        const files = Array.from(input.files || []).slice(0, 3);
+        if (files.length === 0) return;
+        const angles = ['FRONTAL', 'LEFT', 'RIGHT'];
+        for (let i = 0; i < files.length; i++) {
+            const slotNum = i + 1;
+            const statusEl = document.getElementById(`slot-status-${slotNum}`);
+            statusEl.innerText = "Enrolling...";
+            try {
+                if (enrollMode === 'new' && i === 0) {
+                    await ensureTargetStudentDbId(files[0]);
+                    statusEl.innerHTML = `<span class="text-emerald-400 font-bold">✓ Enrolled!</span>`;
+                } else {
+                    const studentDbId = document.getElementById('enroll-student-select').value;
+                    const fd = new FormData();
+                    fd.append('photo', files[i]);
+                    fd.append('angle_label', angles[i]);
+                    const resp = await fetch(`/api/students/${studentDbId}/add-face-sample/`, {method: 'POST', body: fd});
+                    const data = await resp.json();
+                    if (resp.ok) {
+                        statusEl.innerHTML = `<span class="text-emerald-400 font-bold">✓ Enrolled (${data.total_samples})</span>`;
+                    } else {
+                        statusEl.innerHTML = `<span class="text-rose-400">Rejected</span>`;
+                        showEnrollFeedback(`Photo ${slotNum}: ${data.error}`, true);
+                    }
+                }
+            } catch (err) {
+                statusEl.innerHTML = `<span class="text-rose-400">Error</span>`;
+                showEnrollFeedback(err.message, true);
+                break;
+            }
+        }
+        input.value = '';
+        showEnrollFeedback(`Finished processing ${files.length} photo(s)!`);
+    }
+
+    async function captureAndTakeAttendance() {
+        const src = document.getElementById('quick-camera-source').value.trim() || 'MOCK';
+        const btn = document.getElementById('workspace-capture-btn');
+        const heroBtn = document.getElementById('hero-capture-btn');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = `<span class="animate-spin inline-block">⌛</span> Capturing & Comparing...`;
+        }
+        if (heroBtn) heroBtn.disabled = true;
+        showToast("Capturing image & comparing faces with database...", "info");
+
+        try {
+            const resp = await fetch('/api/camera/instant-capture/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({camera_source: src, take_attendance: true})
+            });
+            const data = await resp.json();
+            if (resp.ok && data.success) {
+                window.applyCaptureResultToDashboard(data);
+                showToast(`Attendance updated! ${data.recognized_count} student(s) marked PRESENT.`, "success");
+            } else {
+                showToast("Capture failed: " + (data.message || "Camera unreachable"), "error", 6000);
+            }
+        } catch (err) {
+            showToast("Network error: " + err.message, "error");
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = `<i data-lucide="scan-face" class="w-4 h-4"></i> Capture Once`;
+            }
+            if (heroBtn) heroBtn.disabled = false;
+            lucide.createIcons();
+        }
+    }
+
+    async function uploadPhotoForAttendance(input) {
+        if (!input.files || !input.files[0]) return;
+        const formData = new FormData();
+        formData.append('image', input.files[0]);
+        formData.append('take_attendance', 'true');
+        showToast("Uploading photo & comparing faces...", "info");
+        try {
+            const resp = await fetch('/api/camera/instant-capture/', {method: 'POST', body: formData});
+            const data = await resp.json();
+            if (resp.ok && data.success) {
+                window.applyCaptureResultToDashboard(data);
+                showToast(`Photo compared! ${data.recognized_count} student(s) marked PRESENT.`, "success");
+            } else {
+                showToast("Upload failed: " + (data.message || "Error"), "error");
+            }
+        } catch (err) {
+            showToast("Network error: " + err.message, "error");
+        } finally {
+            input.value = '';
+        }
+    }
+
+    async function quickSetStatus(recordId, newStatus) {
+        try {
+            const resp = await fetch(`/api/attendance/${recordId}/override/`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({override_status: newStatus, reason: 'Dashboard quick toggle'})
+            });
+            if (resp.ok) {
+                showToast(`Marked ${newStatus}`, "success", 2000);
+                setTimeout(() => window.location.reload(), 400);
+            } else {
+                showToast("Failed to update status.", "error");
+            }
+        } catch (err) {
+            showToast("Network error: " + err.message, "error");
+        }
+    }
+
     // Load courses into modal dropdown
     fetch('/api/courses/')
         .then(r => r.json())
