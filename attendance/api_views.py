@@ -7,15 +7,21 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import status, views, viewsets
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.decorators import action
 
-from .models import Student, StudentFaceSample, Course, ClassSession, Checkpoint, CheckpointDetection, AttendanceRecord, CameraConfig
+from .models import (
+    Student, StudentFaceSample, Course, ClassSession, Checkpoint,
+    CheckpointDetection, AttendanceRecord, CameraConfig,
+    RFIDEntryRecord, TemporaryLeaveRequest
+)
 from .serializers import (
     StudentSerializer, StudentRegistrationSerializer, StudentFaceSampleSerializer,
     CourseSerializer, ClassSessionListSerializer,
     ClassSessionDetailSerializer, AttendanceRecordSerializer,
-    CheckpointSerializer, CameraConfigSerializer
+    CheckpointSerializer, CameraConfigSerializer,
+    RFIDEntryRecordSerializer, TemporaryLeaveRequestSerializer
 )
 from .checkpoint_executor import execute_checkpoint
 from .camera_service import CameraService
@@ -234,7 +240,11 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         session = serializer.save()
-        session.create_or_sync_checkpoints()
+        try:
+            session.create_or_sync_checkpoints()
+        except ValueError as exc:
+            session.delete()
+            raise ValidationError({'checkpoint_minutes': str(exc)})
         # Initialize empty attendance records for all enrolled students
         for student in session.course.students.all():
             AttendanceRecord.objects.get_or_create(session=session, student=student)
@@ -269,39 +279,36 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
     def update_checkpoints(self, request, pk=None):
         """
         Teacher-Controlled Capture Timing:
-        Allows teachers to freely add, edit, or modify capture minutes (e.g. '15,40,70').
+        Supports relative minutes (e.g. '15,40,70,85') and exact HH:MM clock times
+        (e.g. '10:15,10:45,11:15,11:45'), enforcing MAX_CHECKPOINTS_PER_SESSION (4).
         """
         session = self.get_object()
-        new_minutes_str = request.data.get('checkpoint_minutes')
+        new_minutes_str = (request.data.get('checkpoint_minutes') or '').strip()
 
         if not new_minutes_str:
             return Response(
-                {'error': 'checkpoint_minutes string is required (e.g., "15,40,70")'},
+                {'error': 'checkpoint_minutes string is required (e.g., "15,40,70" or "10:15,10:45,11:15")'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Validate syntax
         try:
-            minutes = [int(x.strip()) for x in new_minutes_str.split(',') if x.strip().isdigit()]
-            if not minutes:
-                raise ValueError()
-        except Exception:
+            schedule = session.parse_checkpoint_schedule(new_minutes_str)
+        except ValueError as exc:
             return Response(
-                {'error': 'Invalid format. Use comma-separated integers, e.g. "25,50,65"'},
+                {'error': str(exc)},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        session.checkpoint_minutes = ','.join(str(m) for m in sorted(list(set(minutes))))
+        tokens = [t.strip() for t in new_minutes_str.split(',') if t.strip()]
+        session.checkpoint_minutes = ','.join(tokens)
         session.save(update_fields=['checkpoint_minutes'])
 
-        # Keep completed checkpoints, recreate or adjust pending ones
+        # Keep completed checkpoints untouched; replace pending/future checkpoints
         existing_completed = {cp.checkpoint_number: cp for cp in session.checkpoints.filter(status='COMPLETED')}
-        session.checkpoints.filter(status='PENDING').delete()
+        session.checkpoints.exclude(status='COMPLETED').delete()
 
-        target_minutes = session.get_checkpoint_minutes_list()
-        for idx, minute in enumerate(target_minutes, start=1):
+        for idx, (minute, scheduled_at) in enumerate(schedule, start=1):
             if idx not in existing_completed:
-                scheduled_at = session.start_time + timezone.timedelta(minutes=minute)
                 Checkpoint.objects.create(
                     session=session,
                     checkpoint_number=idx,
@@ -310,10 +317,86 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
                     status='PENDING'
                 )
 
+        session.evaluate_attendance()
+
         return Response({
             'status': 'Checkpoints updated successfully',
             'checkpoint_minutes': session.checkpoint_minutes,
+            'checkpoint_minutes_list': session.get_checkpoint_minutes_list(),
             'checkpoints': CheckpointSerializer(session.checkpoints.all(), many=True).data
+        })
+
+    @action(detail=True, methods=['post'], url_path='simulate-rfid')
+    def simulate_rfid(self, request, pk=None):
+        """
+        Simulates dummy RFID entry taps for a session (no physical RFID hardware required)
+        and re-evaluates attendance using RFID + Camera cross-verification rules.
+        """
+        session = self.get_object()
+        mode = request.data.get('mode', 'all_present')
+        student_ids = request.data.get('student_ids')
+
+        enrolled = list(session.course.students.all().order_by('student_id'))
+
+        if mode == 'clear':
+            session.rfid_entries.all().delete()
+        elif isinstance(student_ids, list):
+            session.rfid_entries.all().delete()
+            matched_students = [
+                st for st in enrolled
+                if st.id in student_ids or st.student_id in student_ids
+            ]
+            for st in matched_students:
+                RFIDEntryRecord.objects.create(
+                    session=session,
+                    student=st,
+                    is_simulated=True
+                )
+        elif mode == 'proxy_demo':
+            session.rfid_entries.all().delete()
+            detected_ids = set(
+                CheckpointDetection.objects.filter(checkpoint__session=session)
+                .values_list('student_id', flat=True)
+            )
+            undetected = [st for st in enrolled if st.id not in detected_ids]
+            detected = [st for st in enrolled if st.id in detected_ids]
+
+            # Leave first detected student WITHOUT RFID (tests Face=Yes, RFID=No -> Flagged),
+            # give remaining detected students RFID (Face=Yes, RFID=Yes -> Present),
+            # and give at least one undetected student RFID (Face=No, RFID=Yes -> Possible Proxy).
+            selected = []
+            if detected:
+                selected.extend(detected[1:] if len(detected) > 1 else detected)
+                if undetected:
+                    selected.append(undetected[0])
+            else:
+                # Before any capture, give first ~75% RFID so proxy mismatch demo is ready
+                cutoff = max(1, (len(enrolled) * 3) // 4)
+                selected.extend(enrolled[:cutoff])
+
+            for st in selected:
+                RFIDEntryRecord.objects.create(session=session, student=st, is_simulated=True)
+        else:
+            # 'all_present' or 'realistic'
+            targets = enrolled if mode == 'all_present' else [
+                st for i, st in enumerate(enrolled) if (i + 1) % 5 != 0
+            ]
+            for st in targets:
+                RFIDEntryRecord.objects.get_or_create(
+                    session=session,
+                    student=st,
+                    defaults={'is_simulated': True}
+                )
+
+        session.evaluate_attendance()
+        records_qs = session.attendance_records.select_related('student').order_by('student__student_id')
+        return Response({
+            'status': f'RFID simulation ({mode}) applied',
+            'rfid_count': session.rfid_entries.count(),
+            'rfid_active': session.rfid_entries.exists(),
+            'stats': session.get_attendance_statistics(),
+            'rfid_entries': RFIDEntryRecordSerializer(session.rfid_entries.all(), many=True).data,
+            'attendance_records': AttendanceRecordSerializer(records_qs, many=True).data,
         })
 
     @action(detail=True, methods=['post'], url_path='complete')
@@ -335,19 +418,26 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
 
         writer = csv.writer(response)
         checkpoints = session.checkpoints.all().order_by('checkpoint_number')
+        rfid_ids = set(session.rfid_entries.values_list('student_id', flat=True))
 
         # Header row
-        header = ['Student ID', 'Full Name', 'Roll Number', 'Department']
+        header = ['Student ID', 'Full Name', 'Roll Number', 'Department', 'RFID Entry']
         for cp in checkpoints:
             header.append(f"CP{cp.checkpoint_number} ({cp.target_minute}m)")
-        header.extend(['Total Checkpoints Present', 'System Status', 'Manually Overridden?', 'Effective Status', 'Teacher Remarks'])
+        header.extend([
+            'Total Checkpoints Present', 'System Status', 'Verification Note',
+            'Manually Overridden?', 'Effective Status', 'Teacher Remarks'
+        ])
         writer.writerow(header)
 
         # Student rows
         records = session.attendance_records.select_related('student').order_by('student__student_id')
         for rec in records:
             st = rec.student
-            row = [st.student_id, st.name, st.roll_number, st.department]
+            row = [
+                st.student_id, st.name, st.roll_number, st.department,
+                "Yes" if st.id in rfid_ids else "No"
+            ]
 
             # Individual checkpoint columns
             for cp in checkpoints:
@@ -356,6 +446,7 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
 
             row.append(rec.checkpoints_present_count)
             row.append(rec.final_status)
+            row.append(rec.verification_note)
             row.append("Yes" if rec.is_manually_overridden else "No")
             row.append(rec.effective_status)
             row.append(rec.override_reason if rec.is_manually_overridden else "")
@@ -493,6 +584,42 @@ class CameraConfigView(views.APIView):
         })
 
 
+class CameraDiscoverView(views.APIView):
+    """
+    Scans the local Wi-Fi/hotspot ARP table & mDNS to automatically locate an online ESP32 camera.
+    Optionally saves the discovered ESP32 URL as the default CameraConfig.
+    """
+    def post(self, request):
+        found = CameraService.discover_esp32_camera()
+        if not found:
+            return Response({
+                'success': False,
+                'message': 'No ESP32 camera found on local Wi-Fi/hotspot. Make sure ESP32 and PC share the same Wi-Fi, or enter its IP manually.'
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        save_default = request.data.get('save', True)
+        if save_default:
+            CameraConfig.objects.filter(is_default=True).update(is_default=False)
+            cfg, _ = CameraConfig.objects.update_or_create(
+                name='ESP32-WROVER-DEV Camera',
+                defaults={
+                    'camera_type': 'RTSP',
+                    'rtsp_url': found['capture_url'],
+                    'ip_address': found['ip'] if not found['ip'].endswith('.local') else None,
+                    'is_default': True,
+                }
+            )
+            found['config_id'] = cfg.id
+
+        return Response({'success': True, **found})
+
+    def get(self, request):
+        found = CameraService.discover_esp32_camera()
+        if not found:
+            return Response({'success': False, 'message': 'No ESP32 found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'success': True, **found})
+
+
 class InstantCameraCaptureView(views.APIView):
     """
     Simple 1-Click Capture -> Compare -> Take Attendance endpoint.
@@ -601,7 +728,8 @@ class InstantCameraCaptureView(views.APIView):
                 camera_source=camera_source,
                 duration_seconds=1,
                 fps=2 if live_mode else 3,
-                allow_mock_fallback=allow_mock
+                allow_mock_fallback=allow_mock,
+                live_mode=live_mode
             )
 
             if not success or not frames:
@@ -730,11 +858,22 @@ class InstantCameraCaptureView(views.APIView):
                     details[f"CP{cp.checkpoint_number}_{cp.target_minute}m"] = True
                 rec.checkpoint_details = details
                 rec.checkpoints_present_count = max(rec.checkpoints_present_count, 1)
-                if not rec.is_manually_overridden:
-                    rec.final_status = 'PRESENT'
+                rec.final_status = 'PRESENT'
+                rec.verification_note = f"Camera verified ({round(det['best_score'] * 100, 1)}% match)"
+                # Clear dashboard quick toggles so live face recognition automatically marks student PRESENT
+                if rec.is_manually_overridden and rec.override_reason in ('', 'Dashboard quick toggle'):
+                    rec.is_manually_overridden = False
+                    rec.override_status = None
+                    rec.override_reason = ''
+                    rec.override_by = ''
+                    rec.override_timestamp = None
                 rec.save()
 
-            records_qs = session.attendance_records.select_related('student').order_by('student__student_id')
+            status_rank = {'PRESENT': 0, 'FLAGGED': 1, 'ABSENT': 2}
+            records_qs = sorted(
+                session.attendance_records.select_related('student').order_by('student__student_id'),
+                key=lambda r: (status_rank.get(r.effective_status, 3), r.student.student_id)
+            )
             session_data = {
                 'session_id': session.id,
                 'session_code': session.session_code,
@@ -758,3 +897,82 @@ class InstantCameraCaptureView(views.APIView):
             resp_payload.update(session_data)
 
         return Response(resp_payload)
+
+
+class TemporaryLeaveRequestViewSet(viewsets.ModelViewSet):
+    """
+    Manages temporary classroom leave / emergency absence requests and return verification.
+    """
+    queryset = TemporaryLeaveRequest.objects.select_related('session', 'student').all()
+    serializer_class = TemporaryLeaveRequestSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        session_id = self.request.query_params.get('session')
+        status_filter = self.request.query_params.get('status')
+        if session_id:
+            qs = qs.filter(session_id=session_id)
+        if status_filter:
+            qs = qs.filter(status=status_filter)
+        return qs
+
+    def perform_create(self, serializer):
+        leave_time = serializer.validated_data.get('leave_time') or timezone.now()
+        duration = serializer.validated_data.get('duration_minutes') or 10
+        expected_return = leave_time + timezone.timedelta(minutes=duration)
+        leave = serializer.save(
+            leave_time=leave_time,
+            expected_return_time=expected_return,
+            status='ACTIVE'
+        )
+
+        # Ensure AttendanceRecord exists for this student in this session
+        session = leave.session
+        AttendanceRecord.objects.get_or_create(session=session, student=leave.student)
+
+        # Optional follow-up return checkpoint (respecting MAX_CHECKPOINTS_PER_SESSION = 4)
+        schedule_follow_up = self.request.data.get('schedule_follow_up', False)
+        if isinstance(schedule_follow_up, str):
+            schedule_follow_up = schedule_follow_up.lower() in ('true', '1', 'yes')
+
+        max_cps = getattr(settings, 'MAX_CHECKPOINTS_PER_SESSION', 4)
+        current_count = session.checkpoints.count()
+        if schedule_follow_up and current_count < max_cps:
+            target_minute = max(
+                1,
+                int(round((expected_return - session.start_time).total_seconds() / 60.0))
+            )
+            next_num = current_count + 1
+            Checkpoint.objects.create(
+                session=session,
+                checkpoint_number=next_num,
+                target_minute=target_minute,
+                scheduled_time=expected_return,
+                status='PENDING'
+            )
+            existing_mins = [str(m) for m in session.get_checkpoint_minutes_list()]
+            if len(existing_mins) < max_cps:
+                existing_mins.append(str(target_minute))
+                session.checkpoint_minutes = ','.join(existing_mins)
+                session.save(update_fields=['checkpoint_minutes'])
+            leave.follow_up_scheduled = True
+            leave.save(update_fields=['follow_up_scheduled'])
+
+        session.evaluate_attendance()
+
+    @action(detail=True, methods=['post'], url_path='mark-returned')
+    def mark_returned(self, request, pk=None):
+        leave = self.get_object()
+        leave.status = 'RETURNED'
+        leave.actual_return_time = timezone.now()
+        leave.save(update_fields=['status', 'actual_return_time'])
+        leave.session.evaluate_attendance()
+        return Response(TemporaryLeaveRequestSerializer(leave).data)
+
+    @action(detail=True, methods=['post'], url_path='reject')
+    def reject(self, request, pk=None):
+        leave = self.get_object()
+        leave.status = 'REJECTED'
+        leave.save(update_fields=['status'])
+        leave.session.evaluate_attendance()
+        return Response(TemporaryLeaveRequestSerializer(leave).data)

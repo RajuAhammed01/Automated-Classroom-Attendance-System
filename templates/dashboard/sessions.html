@@ -31,7 +31,7 @@
                     </span>
                     {% if session.status == 'IN_PROGRESS' %}
                     <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> Live
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Live
                     </span>
                     {% elif session.status == 'COMPLETED' %}
                     <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-700 text-slate-300">
@@ -127,11 +127,11 @@
 
             <div>
                 <div class="flex items-center justify-between mb-1">
-                    <label class="text-xs font-semibold uppercase text-slate-400">Capture Checkpoints (Minutes)</label>
-                    <span class="text-[11px] text-emerald-400 font-medium">Teacher Customizable</span>
+                    <label class="text-xs font-semibold uppercase text-slate-400">Capture Sessions (Max 4)</label>
+                    <span class="text-[11px] text-emerald-400 font-medium">Minutes or HH:MM</span>
                 </div>
-                <input type="text" id="modal-checkpoints" value="25,50,65" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500" required>
-                <p class="text-[11px] text-slate-400 mt-1">Default: 25,50,65 (or customize e.g. 15,40,70)</p>
+                <input type="text" id="modal-checkpoints" value="25,50,65" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500" placeholder="e.g. 25,50,65 or 10:15,10:45,11:15,11:45" required>
+                <p class="text-[11px] text-slate-400 mt-1">Up to 4 captures: class minutes (25,50,65 or 15,35,55,75) or clock times (10:15,10:45,11:15)</p>
             </div>
 
             <div class="grid grid-cols-2 gap-3">

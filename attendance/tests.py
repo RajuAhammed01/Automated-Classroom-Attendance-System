@@ -561,6 +561,9 @@ class SimpleCameraAndAttendanceFlowTests(TestCase):
         self.assertEqual(CameraService.normalize_source("192.168.43.50"), "http://192.168.43.50/capture")
         self.assertEqual(CameraService.normalize_source("http://192.168.43.50"), "http://192.168.43.50/capture")
         self.assertEqual(CameraService.normalize_source("http://192.168.43.50:81/stream"), "http://192.168.43.50:81/stream")
+        self.assertEqual(CameraService.normalize_source("SERIAL:COM6"), "SERIAL:COM6")
+        self.assertEqual(CameraService._parse_serial_port("SERIAL:COM6"), "COM6")
+        self.assertEqual(CameraService._parse_serial_port("COM6"), "COM6")
 
         resp = self.client.post('/api/camera/config/', {'camera_source': '192.168.43.50'}, format='json')
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
@@ -572,7 +575,7 @@ class SimpleCameraAndAttendanceFlowTests(TestCase):
         self.assertEqual(get_resp.json()['camera_source'], 'http://192.168.43.50/capture')
 
     def test_instant_capture_records_attendance_in_db(self):
-        # Create dummy JPEG bytes
+        # Create dummy JPEG bytes inside an isolated MEDIA_ROOT so real burst_pictures stay clean
         img = np.zeros((240, 320, 3), dtype=np.uint8)
         ok, encoded = cv2.imencode('.jpg', img)
         self.assertTrue(ok)
@@ -580,29 +583,50 @@ class SimpleCameraAndAttendanceFlowTests(TestCase):
 
         original_detect = face_engine.detect_faces
         original_extract = face_engine.extract_embedding
-        try:
-            face_engine.detect_faces = lambda im, score_threshold=0.25: [
-                {'bbox': [60, 40, 80, 80], 'confidence': 0.95, 'landmarks': [], 'raw_face': 'f0'}
-            ]
-            face_engine.extract_embedding = lambda im, face: make_blended_unit_vector(0, 0.98, 4, 0.19)
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                try:
+                    face_engine.detect_faces = lambda im, score_threshold=0.25: [
+                        {'bbox': [60, 40, 80, 80], 'confidence': 0.95, 'landmarks': [], 'raw_face': 'f0'}
+                    ]
+                    face_engine.extract_embedding = lambda im, face: make_blended_unit_vector(0, 0.98, 4, 0.19)
 
-            resp = self.client.post(
-                '/api/camera/instant-capture/',
-                data=jpg_bytes,
-                content_type='image/jpeg'
-            )
-            self.assertEqual(resp.status_code, status.HTTP_200_OK)
-            data = resp.json()
-            self.assertTrue(data['success'])
-            self.assertEqual(data['recognized_count'], 1)
-            self.assertEqual(data['present_student_ids'], ['STU-101'])
-            self.assertEqual(data['attendance_stats']['present_count'], 1)
+                    resp = self.client.post(
+                        '/api/camera/instant-capture/',
+                        data=jpg_bytes,
+                        content_type='image/jpeg'
+                    )
+                    self.assertEqual(resp.status_code, status.HTTP_200_OK)
+                    data = resp.json()
+                    self.assertTrue(data['success'])
+                    self.assertEqual(data['recognized_count'], 1)
+                    self.assertEqual(data['present_student_ids'], ['STU-101'])
+                    self.assertEqual(data['attendance_stats']['present_count'], 1)
 
-            rec = self.AttendanceRecord.objects.get(student=self.student)
-            self.assertEqual(rec.effective_status, 'PRESENT')
-        finally:
-            face_engine.detect_faces = original_detect
-            face_engine.extract_embedding = original_extract
+                    rec = self.AttendanceRecord.objects.get(student=self.student)
+                    self.assertEqual(rec.effective_status, 'PRESENT')
+
+                    # Verify that a 'Dashboard quick toggle' -> ABSENT gets automatically reset back to PRESENT on re-detection
+                    ov_resp = self.client.post(f'/api/attendance/{rec.id}/override/', {
+                        'override_status': 'ABSENT',
+                        'reason': 'Dashboard quick toggle'
+                    }, format='json')
+                    self.assertEqual(ov_resp.status_code, status.HTTP_200_OK)
+                    rec.refresh_from_db()
+                    self.assertEqual(rec.effective_status, 'ABSENT')
+
+                    resp2 = self.client.post(
+                        '/api/camera/instant-capture/',
+                        data=jpg_bytes,
+                        content_type='image/jpeg'
+                    )
+                    self.assertEqual(resp2.status_code, status.HTTP_200_OK)
+                    rec.refresh_from_db()
+                    self.assertEqual(rec.effective_status, 'PRESENT')
+                    self.assertFalse(rec.is_manually_overridden)
+                finally:
+                    face_engine.detect_faces = original_detect
+                    face_engine.extract_embedding = original_extract
 
     @override_settings(DEBUG=True)
     def test_unreachable_explicit_http_camera_returns_error(self):
@@ -620,3 +644,246 @@ class SimpleCameraAndAttendanceFlowTests(TestCase):
             self.assertIn('Cannot reach', resp.json()['message'])
         finally:
             CameraService._fetch_http_snapshot = original_fetch
+
+
+class ProjectWorkflowExpansionTests(TestCase):
+    """
+    Covers:
+    1. Max 4 capture sessions limit + HH:MM clock schedule parsing
+    2. Dynamic 4-session attendance evaluation rules
+    3. Simulated (dummy) RFID entry cross-verification matrix
+    4. Temporary Leave excuse window, RETURNED transition, and OVERDUE transition
+    5. Web routes (/leave-request/ and /sessions/<id>/) rendering HTTP 200
+    """
+
+    def setUp(self):
+        from django.utils import timezone
+        from attendance.models import (
+            Course, ClassSession, Checkpoint, CheckpointDetection,
+            AttendanceRecord, RFIDEntryRecord, TemporaryLeaveRequest
+        )
+        self.timezone = timezone
+        self.Course = Course
+        self.ClassSession = ClassSession
+        self.Checkpoint = Checkpoint
+        self.CheckpointDetection = CheckpointDetection
+        self.AttendanceRecord = AttendanceRecord
+        self.RFIDEntryRecord = RFIDEntryRecord
+        self.TemporaryLeaveRequest = TemporaryLeaveRequest
+
+        self.client = APIClient()
+        self.course = Course.objects.create(code="CSE-405", title="Distributed Systems")
+
+        self.students = []
+        for idx, (sid, name) in enumerate([
+            ("STU-A", "Student A"),
+            ("STU-B", "Student B"),
+            ("STU-C", "Student C"),
+            ("STU-D", "Student D"),
+            ("STU-E", "Student E"),
+        ]):
+            st = Student.objects.create(
+                student_id=sid,
+                name=name,
+                roll_number=f"24-{idx+1:02d}",
+                face_embedding=make_normalized_vector(dims=128, non_zero_idx=idx),
+                is_active=True,
+            )
+            self.course.students.add(st)
+            self.students.append(st)
+
+    def test_max_4_capture_sessions_and_hhmm_parsing(self):
+        # Creating a session with 5 capture sessions must be rejected with 400
+        resp_5 = self.client.post('/api/sessions/', {
+            'session_code': 'SESS-MAX-5',
+            'course': self.course.id,
+            'checkpoint_minutes': '10,25,45,60,75',
+        }, format='json')
+        self.assertEqual(resp_5.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Creating a session with 4 HH:MM capture times succeeds
+        start_dt = self.timezone.now().replace(hour=10, minute=0, second=0, microsecond=0)
+        resp_4 = self.client.post('/api/sessions/', {
+            'session_code': 'SESS-HHMM-4',
+            'course': self.course.id,
+            'start_time': start_dt.isoformat(),
+            'checkpoint_minutes': '10:15,10:45,11:15,11:45',
+        }, format='json')
+        self.assertEqual(resp_4.status_code, status.HTTP_201_CREATED)
+        session = self.ClassSession.objects.get(session_code='SESS-HHMM-4')
+        self.assertEqual(session.checkpoints.count(), 4)
+        self.assertEqual(
+            list(session.checkpoints.values_list('target_minute', flat=True).order_by('checkpoint_number')),
+            [15, 45, 75, 105]
+        )
+
+        # Updating checkpoints to 5 entries must fail with 400
+        upd_5 = self.client.post(f'/api/sessions/{session.id}/update-checkpoints/', {
+            'checkpoint_minutes': '10,20,30,40,50'
+        }, format='json')
+        self.assertEqual(upd_5.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_dynamic_4_session_evaluation_rules(self):
+        session = self.ClassSession.objects.create(
+            session_code='SESS-4CP',
+            course=self.course,
+            checkpoint_minutes='15,35,55,75',
+            status='IN_PROGRESS'
+        )
+        session.create_or_sync_checkpoints()
+        cps = list(session.checkpoints.all().order_by('checkpoint_number'))
+        for cp in cps:
+            cp.status = 'COMPLETED'
+            cp.executed_at = cp.scheduled_time
+            cp.save()
+
+        # Student A detected in 3/4 -> PRESENT
+        for cp in cps[:3]:
+            self.CheckpointDetection.objects.create(checkpoint=cp, student=self.students[0], similarity_score=0.9)
+        # Student B detected in 2/4 -> FLAGGED (partial under 4-session threshold >= 3)
+        for cp in cps[:2]:
+            self.CheckpointDetection.objects.create(checkpoint=cp, student=self.students[1], similarity_score=0.9)
+        # Student C detected in 1/4 -> FLAGGED
+        self.CheckpointDetection.objects.create(checkpoint=cps[0], student=self.students[2], similarity_score=0.9)
+        # Student D detected in 0/4 -> ABSENT
+
+        session.evaluate_attendance()
+        rec_a = self.AttendanceRecord.objects.get(session=session, student=self.students[0])
+        rec_b = self.AttendanceRecord.objects.get(session=session, student=self.students[1])
+        rec_c = self.AttendanceRecord.objects.get(session=session, student=self.students[2])
+        rec_d = self.AttendanceRecord.objects.get(session=session, student=self.students[3])
+
+        self.assertEqual(rec_a.final_status, 'PRESENT')
+        self.assertEqual(rec_b.final_status, 'FLAGGED')
+        self.assertEqual(rec_c.final_status, 'FLAGGED')
+        self.assertEqual(rec_d.final_status, 'ABSENT')
+
+    def test_simulated_rfid_cross_verification_matrix(self):
+        session = self.ClassSession.objects.create(
+            session_code='SESS-RFID',
+            course=self.course,
+            checkpoint_minutes='25,50,65',
+            status='IN_PROGRESS'
+        )
+        session.create_or_sync_checkpoints()
+        cps = list(session.checkpoints.all().order_by('checkpoint_number'))
+        for cp in cps:
+            cp.status = 'COMPLETED'
+            cp.executed_at = cp.scheduled_time
+            cp.save()
+
+        st_a, st_b, st_c, st_d, st_e = self.students
+        # A & B: detected in 2 checkpoints -> Face=Yes
+        for st in (st_a, st_b):
+            self.CheckpointDetection.objects.create(checkpoint=cps[0], student=st, similarity_score=0.9)
+            self.CheckpointDetection.objects.create(checkpoint=cps[1], student=st, similarity_score=0.9)
+        # D: detected in 2 checkpoints (Face=Yes) WITHOUT RFID
+        self.CheckpointDetection.objects.create(checkpoint=cps[0], student=st_d, similarity_score=0.9)
+        self.CheckpointDetection.objects.create(checkpoint=cps[1], student=st_d, similarity_score=0.9)
+        # C: NOT detected (Face=No), HAS RFID
+        # E: NOT detected (Face=No), NO RFID
+
+        resp = self.client.post(f'/api/sessions/{session.id}/simulate-rfid/', {
+            'student_ids': [st_a.id, st_b.id, st_c.id]
+        }, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.json()['rfid_count'], 3)
+
+        rec_a = self.AttendanceRecord.objects.get(session=session, student=st_a)
+        rec_b = self.AttendanceRecord.objects.get(session=session, student=st_b)
+        rec_c = self.AttendanceRecord.objects.get(session=session, student=st_c)
+        rec_d = self.AttendanceRecord.objects.get(session=session, student=st_d)
+        rec_e = self.AttendanceRecord.objects.get(session=session, student=st_e)
+
+        self.assertEqual(rec_a.final_status, 'PRESENT')
+        self.assertIn('Verified', rec_a.verification_note)
+        self.assertEqual(rec_b.final_status, 'PRESENT')
+        self.assertEqual(rec_c.final_status, 'FLAGGED')
+        self.assertIn('Proxy', rec_c.verification_note)
+        self.assertEqual(rec_d.final_status, 'FLAGGED')
+        self.assertIn('without initial RFID', rec_d.verification_note)
+        self.assertEqual(rec_e.final_status, 'ABSENT')
+
+    def test_temporary_leave_excuse_return_and_overdue(self):
+        base = self.timezone.now() - self.timezone.timedelta(minutes=50)
+        session = self.ClassSession.objects.create(
+            session_code='SESS-LEAVE',
+            course=self.course,
+            start_time=base,
+            checkpoint_minutes='15,35,55',
+            status='IN_PROGRESS'
+        )
+        session.create_or_sync_checkpoints()
+        cps = list(session.checkpoints.all().order_by('checkpoint_number'))
+        for cp in cps:
+            cp.status = 'COMPLETED'
+            cp.executed_at = cp.scheduled_time
+            cp.save()
+
+        st_leave = self.students[0]
+        st_overdue = self.students[1]
+
+        # Student 0: Present at CP1 (t+15m), on approved 12m leave covering CP2 (t+35m), returned at CP3 (t+55m)
+        self.CheckpointDetection.objects.create(checkpoint=cps[0], student=st_leave, similarity_score=0.9)
+        self.CheckpointDetection.objects.create(checkpoint=cps[2], student=st_leave, similarity_score=0.9)
+        lv_ok = self.TemporaryLeaveRequest.objects.create(
+            session=session,
+            student=st_leave,
+            reason='Medical Room',
+            duration_minutes=12,
+            leave_time=cps[1].scheduled_time - self.timezone.timedelta(minutes=3),
+            expected_return_time=cps[1].scheduled_time + self.timezone.timedelta(minutes=9),
+        )
+
+        # Student 1: Approved 5m leave earlier that is now past expected_return_time without any later detection -> OVERDUE
+        lv_late = self.TemporaryLeaveRequest.objects.create(
+            session=session,
+            student=st_overdue,
+            reason='Restroom',
+            duration_minutes=5,
+            leave_time=base + self.timezone.timedelta(minutes=10),
+            expected_return_time=base + self.timezone.timedelta(minutes=15),
+        )
+
+        session.evaluate_attendance()
+        lv_ok.refresh_from_db()
+        lv_late.refresh_from_db()
+        rec_leave = self.AttendanceRecord.objects.get(session=session, student=st_leave)
+
+        self.assertEqual(lv_ok.status, 'RETURNED')
+        self.assertEqual(rec_leave.final_status, 'PRESENT')
+        self.assertEqual(lv_late.status, 'OVERDUE')
+
+    def test_leave_api_and_url_routing(self):
+        from django.urls import resolve
+        session = self.ClassSession.objects.create(
+            session_code='SESS-WEB-200',
+            course=self.course,
+            checkpoint_minutes='20,40,60',
+            status='IN_PROGRESS'
+        )
+        session.create_or_sync_checkpoints()
+
+        # Verify URL routing & leave request REST workflow + follow-up checkpoint creation (max 4)
+        self.assertEqual(resolve('/leave-request/').view_name, 'leave_request_portal')
+        self.assertEqual(resolve(f'/sessions/{session.id}/').view_name, 'session_detail')
+
+        resp = self.client.post('/api/leave-requests/', {
+            'session': session.id,
+            'student': self.students[0].id,
+            'reason': 'Restroom',
+            'duration_minutes': 10,
+            'schedule_follow_up': True,
+        }, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(resp.json()['follow_up_scheduled'])
+        self.assertEqual(session.checkpoints.count(), 4)
+
+        leave_id = resp.json()['id']
+        ret_resp = self.client.post(f'/api/leave-requests/{leave_id}/mark-returned/', {}, format='json')
+        self.assertEqual(ret_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(ret_resp.json()['status'], 'RETURNED')
+
+        csv_resp = self.client.get(f'/api/sessions/{session.id}/export-csv/')
+        self.assertEqual(csv_resp.status_code, status.HTTP_200_OK)
+        self.assertIn('RFID Entry', csv_resp.content.decode('utf-8'))

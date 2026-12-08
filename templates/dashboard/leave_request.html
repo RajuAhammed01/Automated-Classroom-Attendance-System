@@ -1,0 +1,215 @@
+{% extends 'base.html' %}
+
+{% block title %}Temporary Leave Portal - Smart Attendance System{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-6">
+
+    <!-- Page Header -->
+    <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-6 shadow-xl">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 inline-flex items-center gap-1 mb-2">
+                    <i data-lucide="clock-3" class="w-3.5 h-3.5"></i> Student Self-Service Portal
+                </span>
+                <h1 class="text-2xl font-extrabold text-white tracking-tight">Temporary Leave &amp; Absence Request</h1>
+                <p class="text-xs text-slate-400 mt-1">
+                    Notify your instructor before stepping out briefly so missed camera bursts during your leave window are excused cleanly and verified on return.
+                </p>
+            </div>
+            <a href="{% url 'dashboard_home' %}" class="px-3.5 py-2 rounded-xl bg-slate-700/60 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium inline-flex items-center gap-1.5 self-start sm:self-auto">
+                <i data-lucide="layout-dashboard" class="w-4 h-4"></i> Teacher Dashboard
+            </a>
+        </div>
+    </div>
+
+    <!-- Mobile-Friendly Submission Card -->
+    <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-6 shadow-xl">
+        <h2 class="text-base font-bold text-white flex items-center gap-2 mb-4">
+            <i data-lucide="user-check" class="w-5 h-5 text-emerald-400"></i>
+            Submit Leave Notification
+        </h2>
+
+        <form id="student-leave-form" class="space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Active Class Session</label>
+                    <select id="leave-session" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500" required>
+                        {% for sess in active_sessions %}
+                        <option value="{{ sess.id }}" {% if request.GET.session == sess.id|stringformat:"s" %}selected{% endif %}>
+                            {{ sess.course.code }} — {{ sess.session_code }} ({{ sess.room }})
+                        </option>
+                        {% empty %}
+                        <option value="">No active or scheduled sessions found</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Student</label>
+                    <select id="leave-student" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500" required>
+                        {% for st in students %}
+                        <option value="{{ st.id }}">{{ st.student_id }} — {{ st.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Leave Reason</label>
+                    <select id="leave-reason-preset" onchange="syncLeaveReason()" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+                        <option value="Restroom / Washroom Break">Restroom / Washroom Break</option>
+                        <option value="Drinking Water / Hydration">Drinking Water / Hydration</option>
+                        <option value="Medical / First Aid Visit">Medical / First Aid Visit</option>
+                        <option value="Urgent Phone Call / Family Emergency">Urgent Phone Call / Family Emergency</option>
+                        <option value="Department / Lab Errand">Department / Lab Errand</option>
+                        <option value="CUSTOM">Other Reason...</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Expected Duration</label>
+                    <select id="leave-duration" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500">
+                        <option value="5">5 Minutes (Quick Break)</option>
+                        <option value="10" selected>10 Minutes (Standard Break)</option>
+                        <option value="15">15 Minutes (Extended Break)</option>
+                        <option value="20">20 Minutes (Emergency / Clinic)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="custom-reason-box" class="hidden">
+                <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Specify Reason</label>
+                <input type="text" id="leave-reason-custom" placeholder="Enter brief reason for temporary leave..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-slate-900/60 border border-slate-700/60 flex items-center justify-between gap-3">
+                <div>
+                    <div class="text-xs font-semibold text-white">Schedule Follow-Up Return Capture (Optional)</div>
+                    <div class="text-[11px] text-slate-400">Adds a return verification burst when you come back (within the {{ max_checkpoints }}-capture session limit).</div>
+                </div>
+                <input type="checkbox" id="leave-follow-up" class="w-4 h-4 cursor-pointer">
+            </div>
+
+            <div class="pt-2 flex items-center justify-end gap-3">
+                <button type="submit" id="submit-leave-btn" class="btn-primary px-6 py-2.5 rounded-xl text-white font-semibold text-sm flex items-center gap-2 cursor-pointer">
+                    <i data-lucide="check-circle" class="w-4 h-4"></i> Submit Temporary Leave
+                </button>
+            </div>
+        </form>
+
+        <div id="leave-feedback" class="hidden mt-4 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-slate-200"></div>
+    </div>
+
+    <!-- Recent Leave Requests Status List -->
+    <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-6 shadow-xl">
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+                <i data-lucide="history" class="w-5 h-5 text-emerald-400"></i>
+                Recent Temporary Leave Log
+            </h2>
+            <span class="text-xs text-slate-400">Auto-updates on camera return detection</span>
+        </div>
+
+        <div class="space-y-3">
+            {% for lv in recent_leaves %}
+            <div class="p-4 rounded-xl bg-slate-900/60 border border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="font-semibold text-sm text-white">{{ lv.student.name }}</span>
+                        <span class="text-xs font-mono text-slate-400">({{ lv.student.student_id }})</span>
+                        <span class="text-xs text-slate-500">• {{ lv.session.session_code }}</span>
+                    </div>
+                    <div class="text-xs text-slate-400 mt-1">
+                        {{ lv.reason }} • {{ lv.duration_minutes }}m • Left {{ lv.leave_time|date:"H:i" }} (Return due {{ lv.expected_return_time|date:"H:i" }})
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    {% if lv.status == 'RETURNED' %}
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">Returned</span>
+                    {% elif lv.status == 'ACTIVE' %}
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">On Leave</span>
+                    {% elif lv.status == 'OVERDUE' %}
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30">Overdue</span>
+                    {% else %}
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-500/10 text-red-400 border border-red-500/30">Rejected</span>
+                    {% endif %}
+                    <a href="{% url 'session_detail' lv.session.id %}" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700">
+                        View Session
+                    </a>
+                </div>
+            </div>
+            {% empty %}
+            <div class="text-center py-6 text-xs text-slate-400">
+                No temporary leave requests submitted yet.
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    function syncLeaveReason() {
+        const val = document.getElementById('leave-reason-preset').value;
+        const box = document.getElementById('custom-reason-box');
+        if (val === 'CUSTOM') {
+            box.classList.remove('hidden');
+        } else {
+            box.classList.add('hidden');
+        }
+    }
+
+    document.getElementById('student-leave-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const sessionId = document.getElementById('leave-session').value;
+        const studentId = document.getElementById('leave-student').value;
+        const preset = document.getElementById('leave-reason-preset').value;
+        const custom = document.getElementById('leave-reason-custom').value.trim();
+        const duration = parseInt(document.getElementById('leave-duration').value, 10);
+        const followUp = document.getElementById('leave-follow-up').checked;
+
+        if (!sessionId) {
+            showToast("Please create or start a class session first.", "error");
+            return;
+        }
+
+        const reason = preset === 'CUSTOM' ? (custom || 'Temporary Leave') : preset;
+        const btn = document.getElementById('submit-leave-btn');
+        btn.disabled = true;
+
+        try {
+            const resp = await fetch('/api/leave-requests/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    session: Number(sessionId),
+                    student: Number(studentId),
+                    reason: reason,
+                    duration_minutes: duration,
+                    schedule_follow_up: followUp
+                })
+            });
+
+            const data = await resp.json();
+            if (resp.ok) {
+                const fb = document.getElementById('leave-feedback');
+                fb.classList.remove('hidden');
+                fb.innerHTML = `<strong>Leave Recorded:</strong> ${data.student_name} excused for ${data.duration_minutes} minutes (${data.reason}).` +
+                    (data.follow_up_scheduled ? ' Follow-up return capture scheduled.' : '');
+                showToast("Temporary leave request recorded!", "success");
+                setTimeout(() => window.location.reload(), 1200);
+            } else {
+                showToast("Error: " + JSON.stringify(data), "error");
+                btn.disabled = false;
+            }
+        } catch (err) {
+            showToast("Network error: " + err.message, "error");
+            btn.disabled = false;
+        }
+    });
+</script>
+{% endblock %}

@@ -33,6 +33,7 @@
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
 #include <WiFi.h>
+#include <ESPmDNS.h>
 
 // ============================================================================
 // 1. WI-FI CONFIGURATION (2.4 GHz Hotspot / Router)
@@ -171,23 +172,33 @@ static void scas_v2_startCameraServers() {
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = 80;
   config.ctrl_port   = 32768;
+  config.stack_size  = 8192; // Avoid HTTP stack overflow with PSRAM + JPEG handlers
 
   httpd_uri_t capture_uri = { .uri = "/capture", .method = HTTP_GET, .handler = capture_handler, .user_ctx = NULL };
   httpd_uri_t status_uri  = { .uri = "/status",  .method = HTTP_GET, .handler = status_handler,  .user_ctx = NULL };
 
-  if (httpd_start(&scas_v2_camera_httpd, &config) == ESP_OK) {
+  esp_err_t err80 = httpd_start(&scas_v2_camera_httpd, &config);
+  if (err80 == ESP_OK) {
     httpd_register_uri_handler(scas_v2_camera_httpd, &capture_uri);
     httpd_register_uri_handler(scas_v2_camera_httpd, &status_uri);
+    Serial.println("[OK] Port 80 HTTP Server started (/capture, /status)");
+  } else {
+    Serial.printf("[ERR] Port 80 httpd_start failed: %s\n", esp_err_to_name(err80));
   }
 
   httpd_config_t stream_config = HTTPD_DEFAULT_CONFIG();
   stream_config.server_port = 81;
   stream_config.ctrl_port   = 32769;
+  stream_config.stack_size  = 8192;
 
   httpd_uri_t stream_uri = { .uri = "/stream", .method = HTTP_GET, .handler = stream_handler, .user_ctx = NULL };
 
-  if (httpd_start(&scas_v2_stream_httpd, &stream_config) == ESP_OK) {
+  esp_err_t err81 = httpd_start(&scas_v2_stream_httpd, &stream_config);
+  if (err81 == ESP_OK) {
     httpd_register_uri_handler(scas_v2_stream_httpd, &stream_uri);
+    Serial.println("[OK] Port 81 MJPEG Stream started (/stream)");
+  } else {
+    Serial.printf("[ERR] Port 81 httpd_start failed: %s\n", esp_err_to_name(err81));
   }
 }
 
@@ -290,28 +301,86 @@ void setup() {
     }
   }
 
+  // Allow DHCP lease to settle so localIP() never prints 0.0.0.0
+  delay(300);
+  int ipWait = 0;
+  while (WiFi.localIP()[0] == 0 && ipWait < 20) {
+    delay(150);
+    ipWait++;
+  }
+
   Serial.println("\n[+] Wi-Fi Connected!");
-  Serial.print("[+] Node IP Address : "); Serial.println(WiFi.localIP());
-  Serial.print("[+] Snapshot URL    : http://"); Serial.print(WiFi.localIP()); Serial.println("/capture");
-  Serial.print("[+] MJPEG Stream URL: http://"); Serial.print(WiFi.localIP()); Serial.println(":81/stream");
+  Serial.print("[+] Node IP Address  : "); Serial.println(WiFi.localIP());
+  Serial.print("[+] Snapshot URL     : http://"); Serial.print(WiFi.localIP()); Serial.println("/capture");
+  Serial.print("[+] MJPEG Stream URL : http://"); Serial.print(WiFi.localIP()); Serial.println(":81/stream");
+  Serial.printf("[+] PSRAM Found: %s | Free PSRAM: %u bytes | RSSI: %d dBm\n",
+                psramFound() ? "YES" : "NO", ESP.getFreePsram(), WiFi.RSSI());
+
+  if (MDNS.begin("esp32cam")) {
+    MDNS.addService("http", "tcp", 80);
+    Serial.println("[+] mDNS Active      : http://esp32cam.local/capture");
+  }
 
   scas_v2_startCameraServers();
+  Serial.println("[+] READY FOR DASHBOARD LIVE DETECTION (Wi-Fi HTTP or USB Serial SCAS_SNAP)");
+  Serial.flush();
 
   // Ready state: Onboard blue LED solid ON
   digitalWrite(PIN_ONBOARD_LED, HIGH);
 }
 
 // ============================================================================
-// 9. MAIN LOOP (Idle — HTTP Servers run concurrently in FreeRTOS tasks)
+// 9. USB SERIAL BRIDGE & HEARTBEAT LOOP
 // ============================================================================
+static unsigned long lastHeartbeatMs = 0;
+
+static void scas_sendSerialSnapshot() {
+  digitalWrite(PIN_ONBOARD_LED, LOW);
+  camera_fb_t *fb = esp_camera_fb_get();
+  if (!fb) {
+    Serial.println("<<JPEG_ERR>>");
+    digitalWrite(PIN_ONBOARD_LED, HIGH);
+    return;
+  }
+  Serial.printf("\n<<JPEG_START:%u>>\n", (unsigned int)fb->len);
+  Serial.write(fb->buf, fb->len);
+  Serial.println("\n<<JPEG_END>>");
+  Serial.flush();
+  esp_camera_fb_return(fb);
+  digitalWrite(PIN_ONBOARD_LED, HIGH);
+}
+
 void loop() {
+  // Handle wired USB Serial bridge commands from PC/Django (optional wire-only mode)
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+    if (cmd == "SCAS_SNAP") {
+      scas_sendSerialSnapshot();
+    } else if (cmd == "SCAS_STATUS") {
+      Serial.printf("{\"ip\":\"%s\",\"capture_url\":\"http://%s/capture\",\"psram_free\":%u,\"rssi\":%d}\n",
+                    WiFi.localIP().toString().c_str(), WiFi.localIP().toString().c_str(),
+                    ESP.getFreePsram(), WiFi.RSSI());
+      Serial.flush();
+    }
+  }
+
   // Automatically reconnect if hotspot temporarily drops
   if (WiFi.status() != WL_CONNECTED) {
     digitalWrite(PIN_ONBOARD_LED, LOW);
     Serial.println("[WARN] Wi-Fi dropped, reconnecting...");
     WiFi.reconnect();
     delay(3000);
-  } else {
-    delay(500);
+    return;
   }
+
+  // Print periodic alive heartbeat every 10s so Serial Monitor stays informative
+  if (millis() - lastHeartbeatMs > 10000) {
+    lastHeartbeatMs = millis();
+    Serial.printf("[ALIVE] IP: %s | Capture: http://%s/capture | RSSI: %d dBm\n",
+                  WiFi.localIP().toString().c_str(),
+                  WiFi.localIP().toString().c_str(),
+                  WiFi.RSSI());
+  }
+  delay(20);
 }

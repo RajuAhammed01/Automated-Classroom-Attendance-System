@@ -2,16 +2,24 @@ import os
 import re
 import time
 import logging
+import threading
+import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 import cv2
 import numpy as np
 import requests
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Dict
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
 _IPV4_RE = re.compile(r'^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$')
+_SERIAL_RE = re.compile(r'^(?:SERIAL:)?(COM\d+|/dev/tty\S+)$', re.IGNORECASE)
+
+# Direct LAN session: prevents local/system HTTP_PROXY from blocking direct ESP32 IP requests
+_DIRECT_HTTP = requests.Session()
+_DIRECT_HTTP.trust_env = False
 
 
 class CameraService:
@@ -27,7 +35,7 @@ class CameraService:
     def normalize_source(camera_source: Optional[str]) -> str:
         source_clean = str(camera_source).strip() if camera_source is not None else ''
         if not source_clean:
-            return '0'
+            return ''
         if _IPV4_RE.match(source_clean):
             # Bare IP (e.g. 192.168.43.50) -> ESP32 /capture endpoint
             return f"http://{source_clean}/capture"
@@ -51,7 +59,7 @@ class CameraService:
     @staticmethod
     def _fetch_http_snapshot(url: str, timeout: float = 4.0) -> Tuple[Optional[np.ndarray], Optional[str]]:
         try:
-            resp = requests.get(url, timeout=timeout)
+            resp = _DIRECT_HTTP.get(url, timeout=timeout)
             if resp.status_code != 200:
                 return None, f"HTTP {resp.status_code} from {url}"
             img_arr = np.frombuffer(resp.content, dtype=np.uint8)
@@ -61,6 +69,58 @@ class CameraService:
             return frame, None
         except requests.RequestException as exc:
             return None, f"Cannot reach {url}: {exc}"
+
+    @staticmethod
+    def discover_esp32_camera(timeout: float = 0.8) -> Optional[Dict]:
+        """
+        Scans local ARP neighbors and mDNS (esp32cam.local) bypassing system proxies
+        to automatically find an online ESP32 camera endpoint.
+        """
+        candidates = ['esp32cam.local']
+        try:
+            arp_out = subprocess.check_output('arp -a', shell=True, text=True, timeout=3)
+            for ip in re.findall(r'(\d+\.\d+\.\d+\.\d+)\s+[0-9a-f-]+', arp_out):
+                if not (ip.endswith('.255') or ip.startswith(('224.', '239.', '127.', '169.254.'))):
+                    if ip not in candidates:
+                        candidates.append(ip)
+        except Exception:
+            pass
+
+        def _probe(host: str) -> Optional[Dict]:
+            for path in ('/status', '/capture'):
+                url = f"http://{host}{path}"
+                try:
+                    resp = _DIRECT_HTTP.get(url, timeout=timeout)
+                    if resp.status_code == 200:
+                        if path == '/status' and 'json' in resp.headers.get('Content-Type', '').lower():
+                            info = resp.json()
+                            ip_val = info.get('ip') or host
+                            return {
+                                'ip': ip_val,
+                                'capture_url': info.get('capture_url') or f"http://{ip_val}/capture",
+                                'stream_url': info.get('stream_url') or f"http://{ip_val}:81/stream",
+                                'board': info.get('board', 'ESP32-WROVER-DEV'),
+                                'rssi': info.get('rssi'),
+                            }
+                        if path == '/capture' and resp.content.startswith(b'\xff\xd8'):
+                            return {
+                                'ip': host,
+                                'capture_url': f"http://{host}/capture",
+                                'stream_url': f"http://{host}:81/stream",
+                                'board': 'ESP32 Camera',
+                                'rssi': None,
+                            }
+                except Exception:
+                    continue
+            return None
+
+        with ThreadPoolExecutor(max_workers=min(16, max(1, len(candidates)))) as pool:
+            futures = {pool.submit(_probe, h): h for h in candidates}
+            for fut in as_completed(futures):
+                res = fut.result()
+                if res:
+                    return res
+        return None
 
     @staticmethod
     def _capture_http_snapshots(url: str, target_count: int, interval: float = 0.2) -> Tuple[List[np.ndarray], Optional[str]]:
@@ -78,21 +138,147 @@ class CameraService:
                 time.sleep(min(0.25, interval))
         return frames, last_err
 
+    _webcam_lock = threading.Lock()
+    _webcam_caps: Dict[int, cv2.VideoCapture] = {}
+
+    @staticmethod
+    def _parse_serial_port(camera_source: Optional[str]) -> Optional[str]:
+        s = str(camera_source or '').strip()
+        m = _SERIAL_RE.match(s)
+        return m.group(1).upper() if m and s.upper().startswith(('SERIAL:', 'COM')) else (m.group(1) if m else None)
+
+    @staticmethod
+    def _fetch_serial_snapshot(port_name: str, timeout: float = 6.0) -> Tuple[Optional[np.ndarray], Optional[str]]:
+        """Captures a JPEG frame directly over USB Serial (wired ESP32) via SCAS_SNAP command."""
+        try:
+            import serial
+        except ImportError:
+            return None, "pyserial is not installed on server."
+
+        ser = None
+        try:
+            ser = serial.Serial()
+            ser.port = port_name
+            ser.baudrate = 115200
+            ser.timeout = 0.5
+            ser.dtr = False
+            ser.rts = False
+            ser.open()
+            ser.reset_input_buffer()
+            ser.write(b"SCAS_SNAP\n")
+            ser.flush()
+
+            deadline = time.time() + timeout
+            header_buf = b""
+            expected_len = None
+            marker = b"<<JPEG_START:"
+            while time.time() < deadline:
+                chunk = ser.read(256)
+                if chunk:
+                    header_buf += chunk
+                    idx = header_buf.find(marker)
+                    if idx != -1:
+                        end_idx = header_buf.find(b">>", idx + len(marker))
+                        if end_idx != -1:
+                            len_str = header_buf[idx + len(marker):end_idx].decode('ascii', errors='ignore').strip()
+                            if len_str.isdigit():
+                                expected_len = int(len_str)
+                                nl_after = header_buf.find(b"\n", end_idx)
+                                data_start = (nl_after + 1) if nl_after != -1 else (end_idx + 2)
+                                payload = bytearray(header_buf[data_start:])
+                                break
+
+            if expected_len is None or expected_len <= 0:
+                return None, f"No SCAS_SNAP response from {port_name}. Flash v2 firmware to ESP32 or use Wi-Fi URL."
+
+            while len(payload) < expected_len and time.time() < deadline:
+                need = expected_len - len(payload)
+                more = ser.read(min(4096, need))
+                if more:
+                    payload.extend(more)
+
+            if len(payload) < expected_len:
+                return None, f"Incomplete USB frame from {port_name} ({len(payload)}/{expected_len} bytes)."
+
+            img_arr = np.frombuffer(bytes(payload[:expected_len]), dtype=np.uint8)
+            frame = cv2.imdecode(img_arr, cv2.IMREAD_COLOR)
+            if frame is None or frame.size == 0:
+                return None, f"Invalid JPEG bytes received over USB Serial ({port_name})."
+            return frame, None
+        except Exception as exc:
+            err_str = str(exc)
+            if 'PermissionError' in type(exc).__name__ or 'Access is denied' in err_str:
+                return None, f"{port_name} is busy (close Arduino Serial Monitor to use USB Wire capture, or use ESP32 Wi-Fi IP /capture)."
+            return None, f"Serial capture failed on {port_name}: {err_str}"
+        finally:
+            if ser is not None and ser.is_open:
+                try:
+                    ser.close()
+                except Exception:
+                    pass
+
+    @classmethod
+    def _capture_webcam_frames(cls, cam_idx: int, target_count: int, interval: float, live_mode: bool = False) -> Tuple[List[np.ndarray], Optional[str]]:
+        """Thread-safe persistent local webcam capture (avoids multi-second DirectShow cold opens during live detection)."""
+        frames: List[np.ndarray] = []
+        with cls._webcam_lock:
+            cap = cls._webcam_caps.get(cam_idx)
+            if cap is None or not cap.isOpened():
+                backend = cv2.CAP_DSHOW if os.name == 'nt' else cv2.CAP_ANY
+                cap = cv2.VideoCapture(cam_idx, backend)
+                if not cap.isOpened():
+                    return [], f"Failed to open local webcam (index {cam_idx}). Check Windows camera permissions."
+                cls._webcam_caps[cam_idx] = cap
+                # Warm up initial auto-exposure frame
+                for _ in range(3):
+                    cap.grab()
+
+            flush_n = 1 if live_mode else 4
+            for _ in range(flush_n):
+                cap.grab()
+
+            grab_count = 1 if live_mode else min(target_count, 5)
+            for i in range(grab_count):
+                ret, frame = cap.read()
+                if ret and frame is not None and frame.size > 0:
+                    frames.append(frame.copy())
+                elif i == 0:
+                    # Stale handle recovery: reopen once
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    cls._webcam_caps.pop(cam_idx, None)
+                    backend = cv2.CAP_DSHOW if os.name == 'nt' else cv2.CAP_ANY
+                    cap = cv2.VideoCapture(cam_idx, backend)
+                    if cap.isOpened():
+                        cls._webcam_caps[cam_idx] = cap
+                        ret, frame = cap.read()
+                        if ret and frame is not None and frame.size > 0:
+                            frames.append(frame.copy())
+                if i < grab_count - 1 and interval > 0:
+                    time.sleep(min(0.25, interval))
+
+        if not frames:
+            return [], f"Webcam (index {cam_idx}) returned empty frames."
+        return frames, None
+
     @staticmethod
     def capture_burst(
         camera_source: str,
         duration_seconds: int = 5,
         fps: int = 2,
         camera_type: str = 'AUTO',
-        allow_mock_fallback: bool = True
+        allow_mock_fallback: bool = True,
+        live_mode: bool = False
     ) -> Tuple[bool, List[np.ndarray], str]:
         """
         Captures a burst of frames from the camera.
-        Supports ESP32 HTTP /capture, ESP32 :81/stream, RTSP, local webcam, and MOCK simulator.
+        Supports ESP32 HTTP /capture, ESP32 :81/stream, SERIAL:COMx wired USB, RTSP, local webcam, and MOCK simulator.
         Returns: (success, frames_list, message)
         """
         frames: List[np.ndarray] = []
-        target_frame_count = max(2, int(duration_seconds * fps))
+        target_frame_count = 1 if live_mode else max(2, int(duration_seconds * fps))
         interval = 1.0 / max(1, fps)
 
         source_clean = CameraService.normalize_source(camera_source)
@@ -106,10 +292,31 @@ class CameraService:
             logger.info("Capturing burst using Mock Classroom Simulator.")
             return CameraService._capture_mock_burst(target_frame_count)
 
+        # USB Serial wired ESP32 capture path (e.g. SERIAL:COM6)
+        serial_port = CameraService._parse_serial_port(source_clean)
+        if serial_port:
+            frame, err = CameraService._fetch_serial_snapshot(serial_port)
+            if frame is not None:
+                return True, [frame], f"Captured wired USB frame from ESP32 ({serial_port})."
+            err_msg = err or f"Failed USB Serial capture on {serial_port}"
+            if allow_mock_fallback:
+                return CameraService._capture_mock_burst(target_frame_count, fallback_note=err_msg)
+            return False, [], err_msg
+
+        # Fast path for local webcam ('0', '1', ...) using persistent thread-safe capture
+        if source_clean.isdigit():
+            frames, err = CameraService._capture_webcam_frames(int(source_clean), target_frame_count, interval, live_mode=live_mode)
+            if frames:
+                return True, frames, f"Captured {len(frames)} frame(s) from Webcam ({source_clean})."
+            err_msg = err or f"Failed to capture from webcam {source_clean}"
+            if allow_mock_fallback:
+                return CameraService._capture_mock_burst(target_frame_count, fallback_note=err_msg)
+            return False, [], err_msg
+
         # Fast path for HTTP JPEG snapshot endpoints (e.g. ESP32 http://<ip>/capture)
         lower_src = source_clean.lower()
         if lower_src.startswith(('http://', 'https://')) and '/stream' not in lower_src:
-            frames, err = CameraService._capture_http_snapshots(source_clean, min(target_frame_count, 5), interval)
+            frames, err = CameraService._capture_http_snapshots(source_clean, 1 if live_mode else min(target_frame_count, 5), interval)
             if frames:
                 return True, frames, f"Captured {len(frames)} frame(s) from ESP32 camera ({source_clean})."
             err_msg = err or f"Failed to capture JPEG from {source_clean}"
@@ -307,6 +514,21 @@ class CameraService:
         source_clean = CameraService.normalize_source(source)
         if source_clean.upper() in ['MOCK', 'SIMULATOR', 'TEST', '']:
             return True, "Mock / Simulator stream is available."
+
+        serial_port = CameraService._parse_serial_port(source_clean)
+        if serial_port:
+            frame, err = CameraService._fetch_serial_snapshot(serial_port)
+            if frame is not None:
+                h, w = frame.shape[:2]
+                return True, f"ESP32 USB Serial online! Snapshot received ({w}x{h}) from {serial_port}."
+            return False, err or f"Could not read frame from {serial_port}"
+
+        if source_clean.isdigit():
+            frames, err = CameraService._capture_webcam_frames(int(source_clean), 1, 0.0, live_mode=True)
+            if frames:
+                h, w = frames[0].shape[:2]
+                return True, f"Local Webcam ({source_clean}) online! ({w}x{h})"
+            return False, err or f"Could not access Webcam ({source_clean})"
 
         lower_src = source_clean.lower()
         if lower_src.startswith(('http://', 'https://')):

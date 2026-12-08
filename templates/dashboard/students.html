@@ -28,17 +28,6 @@
         </div>
     </div>
 
-    <!-- Info banner -->
-    <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-4 flex items-center gap-4 text-xs text-slate-300">
-        <div class="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center flex-shrink-0">
-            <i data-lucide="binary" class="w-5 h-5"></i>
-        </div>
-        <div>
-            <span class="font-bold text-white">Mathematical Privacy & Speed:</span>
-            Raw reference photos are converted by the SFace deep neural network into 128-dimensional floating point vectors. During classroom checkpoints, incoming faces are matched in milliseconds using cosine similarity without saving raw video streams.
-        </div>
-    </div>
-
     <!-- Student Cards / Table -->
     <div class="bg-slate-800/50 border border-slate-700/60 rounded-2xl p-6 backdrop-blur-sm">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
@@ -147,8 +136,8 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="7" class="px-4 py-12 text-center text-slate-500">
-                            No students registered yet. Click "Register New Student" above to start your dataset!
+                        <td colspan="8" class="px-4 py-12 text-center text-slate-500">
+                            No students registered yet. Click "Register Student" above to start your dataset.
                         </td>
                     </tr>
                     {% endfor %}
@@ -392,7 +381,7 @@
     async function syncPhotos() {
         const btn = document.getElementById('sync-photos-btn');
         btn.disabled = true;
-        btn.innerHTML = `<span class="animate-spin inline-block mr-1">⌛</span> Syncing...`;
+        btn.innerHTML = `Syncing...`;
         showToast("Scanning media/incoming_student_photos/ and updating face embeddings...", "info");
 
         try {
@@ -476,7 +465,7 @@
         const container = document.getElementById('samples-gallery-container');
         container.innerHTML = `
             <div class="col-span-full py-8 text-center text-slate-500 text-xs flex items-center justify-center gap-2">
-                <span class="animate-spin inline-block">⌛</span> Loading enrolled facial angle photos...
+                Loading enrolled facial angle photos...
             </div>
         `;
 
@@ -634,7 +623,7 @@
 
         const btn = document.getElementById('sample-submit-btn');
         btn.disabled = true;
-        btn.innerHTML = `<span class="animate-spin inline-block mr-1">⌛</span> Verifying Face Quality...`;
+        btn.innerHTML = `Verifying Face Quality...`;
 
         const angle = document.getElementById('sample-angle-select').value;
         const formData = new FormData();

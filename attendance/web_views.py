@@ -2,7 +2,10 @@ import os
 from django.conf import settings
 from django.shortcuts import render, get_object_or_404, redirect
 from django.utils import timezone
-from .models import Student, Course, ClassSession, Checkpoint, AttendanceRecord, CameraConfig
+from .models import (
+    Student, Course, ClassSession, Checkpoint, AttendanceRecord,
+    CameraConfig, RFIDEntryRecord, TemporaryLeaveRequest
+)
 
 def dashboard_home(request):
     """
@@ -25,7 +28,11 @@ def dashboard_home(request):
     current_records = []
     current_stats = {'total_enrolled': total_students, 'present_count': 0, 'flagged_count': 0, 'absent_count': total_students, 'attendance_rate': 0.0}
     if current_session:
-        current_records = current_session.attendance_records.select_related('student').order_by('student__student_id')
+        status_rank = {'PRESENT': 0, 'FLAGGED': 1, 'ABSENT': 2}
+        current_records = sorted(
+            current_session.attendance_records.select_related('student').order_by('student__student_id'),
+            key=lambda r: (status_rank.get(r.effective_status, 3), r.student.student_id)
+        )
         current_stats = current_session.get_attendance_statistics()
 
     # Check latest saved snapshot if any
@@ -84,13 +91,21 @@ def session_detail(request, session_id):
     checkpoints = session.checkpoints.all().order_by('checkpoint_number')
     records = session.attendance_records.select_related('student').order_by('student__student_id')
     stats = session.get_attendance_statistics()
+    rfid_entries = session.rfid_entries.select_related('student').order_by('tap_timestamp')
+    rfid_student_ids = set(rfid_entries.values_list('student_id', flat=True))
+    leave_requests = session.leave_requests.select_related('student').order_by('-leave_time')
 
     context = {
         'session': session,
         'checkpoints': checkpoints,
         'records': records,
         'stats': stats,
-        'checkpoint_minutes_list': session.get_checkpoint_minutes_list()
+        'checkpoint_minutes_list': session.get_checkpoint_minutes_list(),
+        'max_checkpoints': getattr(settings, 'MAX_CHECKPOINTS_PER_SESSION', 4),
+        'rfid_entries': rfid_entries,
+        'rfid_student_ids': rfid_student_ids,
+        'rfid_active': len(rfid_student_ids) > 0,
+        'leave_requests': leave_requests,
     }
     return render(request, 'dashboard/session_detail.html', context)
 
@@ -110,3 +125,25 @@ def camera_setup(request):
     """
     default_camera = CameraConfig.objects.filter(is_default=True).first() or CameraConfig.objects.first()
     return render(request, 'dashboard/camera_setup.html', {'default_camera': default_camera})
+
+
+def leave_request_portal(request):
+    """
+    Mobile-friendly Student Temporary Leave & Emergency Absence Portal.
+    Allows students to notify the system/teacher before stepping out briefly.
+    """
+    active_sessions = ClassSession.objects.filter(
+        status__in=['IN_PROGRESS', 'SCHEDULED']
+    ).select_related('course').order_by('-start_time')
+    if not active_sessions.exists():
+        active_sessions = ClassSession.objects.all().select_related('course').order_by('-start_time')[:8]
+
+    students = Student.objects.filter(is_active=True).order_by('student_id')
+    recent_leaves = TemporaryLeaveRequest.objects.select_related('session', 'student').order_by('-leave_time')[:12]
+
+    return render(request, 'dashboard/leave_request.html', {
+        'active_sessions': active_sessions,
+        'students': students,
+        'recent_leaves': recent_leaves,
+        'max_checkpoints': getattr(settings, 'MAX_CHECKPOINTS_PER_SESSION', 4),
+    })

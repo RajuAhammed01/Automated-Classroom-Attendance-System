@@ -19,7 +19,7 @@
                 {{ session.course.code }}: {{ session.course.title }}
                 {% if session.status == 'IN_PROGRESS' %}
                 <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> LIVE
+                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span> LIVE
                 </span>
                 {% elif session.status == 'COMPLETED' %}
                 <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-700 text-slate-300">
@@ -90,12 +90,12 @@
                 <i data-lucide="camera" class="w-5 h-5 text-emerald-400"></i>
                 Scheduled Verification Checkpoints
             </h2>
-            <span class="text-xs text-slate-400">5-second photo burst per checkpoint</span>
+            <span class="text-xs text-slate-400">Max {{ max_checkpoints }} capture sessions • Minutes or HH:MM • 5s bursts</span>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {% for cp in checkpoints %}
-            <div class="bg-slate-800/60 border {% if cp.status == 'COMPLETED' %}border-emerald-500/40 bg-emerald-950/10{% elif cp.status == 'RUNNING' %}border-cyan-500/50 bg-cyan-950/20 animate-pulse{% else %}border-slate-700/60{% endif %} rounded-2xl p-5 relative overflow-hidden flex flex-col justify-between transition-all">
+            <div class="bg-slate-800/60 border {% if cp.status == 'COMPLETED' %}border-emerald-500/40 bg-emerald-950/10{% elif cp.status == 'RUNNING' %}border-cyan-500/50 bg-cyan-950/20{% else %}border-slate-700/60{% endif %} rounded-2xl p-5 relative overflow-hidden flex flex-col justify-between transition-all">
                 <div>
                     <!-- Header -->
                     <div class="flex items-center justify-between">
@@ -108,7 +108,7 @@
                         </span>
                         {% elif cp.status == 'RUNNING' %}
                         <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 flex items-center gap-1">
-                            <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping"></span> Capturing Burst...
+                            <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span> Capturing Burst...
                         </span>
                         {% elif cp.status == 'FAILED' %}
                         <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-red-500/10 text-red-400 border border-red-500/30">
@@ -171,16 +171,57 @@
             <div class="text-2xl font-bold text-white mt-1">{{ stats.total_enrolled }}</div>
         </div>
         <div class="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-4 text-center">
-            <span class="text-xs uppercase text-emerald-400 font-semibold">Present (2-3 CPs)</span>
+            <span class="text-xs uppercase text-emerald-400 font-semibold">Present (Verified)</span>
             <div class="text-2xl font-bold text-emerald-400 mt-1">{{ stats.present_count }}</div>
         </div>
         <div class="bg-amber-950/20 border border-amber-500/30 rounded-xl p-4 text-center">
-            <span class="text-xs uppercase text-amber-400 font-semibold">Flagged / Partial (1 CP)</span>
+            <span class="text-xs uppercase text-amber-400 font-semibold">Flagged / Review</span>
             <div class="text-2xl font-bold text-amber-400 mt-1">{{ stats.flagged_count }}</div>
         </div>
         <div class="bg-red-950/20 border border-red-500/30 rounded-xl p-4 text-center">
-            <span class="text-xs uppercase text-red-400 font-semibold">Absent (0 CPs)</span>
+            <span class="text-xs uppercase text-red-400 font-semibold">Absent</span>
             <div class="text-2xl font-bold text-red-400 mt-1">{{ stats.absent_count }}</div>
+        </div>
+    </div>
+
+    <!-- Simulated RFID Entry Cross-Verification Panel (No Physical Hardware Required) -->
+    <div class="bg-slate-800/50 border border-slate-700/60 rounded-2xl p-5 backdrop-blur-sm">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <h2 class="text-base font-bold text-white flex items-center gap-2">
+                        <i data-lucide="shield-check" class="w-5 h-5 text-emerald-400"></i>
+                        Simulated RFID Entry Cross-Verification
+                    </h2>
+                    {% if rfid_active %}
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                        Active ({{ rfid_entries|length }} / {{ stats.total_enrolled }} Tapped)
+                    </span>
+                    {% else %}
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-900 text-slate-400 border border-slate-700">
+                        Camera-Only Mode (No RFID Active)
+                    </span>
+                    {% endif %}
+                </div>
+                <p class="text-xs text-slate-400 mt-1">
+                    Simulated entry records (dummy RFID log): <strong class="text-slate-200">RFID + Face</strong> = Verified Present •
+                    <strong class="text-amber-400">RFID Only</strong> = Possible Proxy •
+                    <strong class="text-amber-400">Face Only</strong> = Entered Without RFID
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="simulateRfid('all_present')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5">
+                    <i data-lucide="check-circle" class="w-3.5 h-3.5"></i> Simulate All Present RFID
+                </button>
+                <button type="button" onclick="simulateRfid('proxy_demo')" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5">
+                    <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> Proxy &amp; Mismatch Demo
+                </button>
+                {% if rfid_active %}
+                <button type="button" onclick="simulateRfid('clear')" class="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-medium transition-all cursor-pointer">
+                    Clear RFID
+                </button>
+                {% endif %}
+            </div>
         </div>
     </div>
 
@@ -193,10 +234,7 @@
                     Live Attendance Roster
                 </h2>
                 <p class="text-xs text-slate-400 mt-0.5">
-                    Attendance calculated via anti-proxy checkpoint rules:
-                    <span class="text-emerald-400 font-medium">2-3 = Present</span>,
-                    <span class="text-amber-400 font-medium">1 = Flagged</span>,
-                    <span class="text-red-400 font-medium">0 = Absent</span>
+                    Dynamic multi-session rules (1–{{ max_checkpoints }} captures) combined with RFID cross-verification &amp; leave excuses
                 </p>
             </div>
             <!-- Search bar -->
@@ -211,6 +249,7 @@
                 <thead class="text-xs uppercase bg-slate-900/70 text-slate-400 border-b border-slate-700/60">
                     <tr>
                         <th class="px-4 py-3 rounded-l-xl">Student Details</th>
+                        <th class="px-3 py-3 text-center">RFID Entry</th>
                         {% for cp in checkpoints %}
                         <th class="px-3 py-3 text-center">CP{{ cp.checkpoint_number }} ({{ cp.target_minute }}m)</th>
                         {% endfor %}
@@ -237,6 +276,19 @@
                                     <div class="text-xs text-slate-400 font-mono student-id">{{ rec.student.student_id }} • Roll: {{ rec.student.roll_number }}</div>
                                 </div>
                             </div>
+                        </td>
+
+                        <!-- Simulated RFID Column -->
+                        <td class="px-3 py-3.5 text-center">
+                            <span class="rfid-badge" data-student="{{ rec.student.id }}">
+                                {% if rec.student.id in rfid_student_ids %}
+                                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">Tapped</span>
+                                {% elif rfid_active %}
+                                <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30">Missing</span>
+                                {% else %}
+                                <span class="text-xs text-slate-500">—</span>
+                                {% endif %}
+                            </span>
                         </td>
 
                         <!-- Checkpoint Detection Columns -->
@@ -288,7 +340,7 @@
                                 </span>
                                 {% elif rec.final_status == 'FLAGGED' %}
                                 <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30 inline-flex items-center gap-1">
-                                    <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> Flagged (1 CP)
+                                    <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> Flagged
                                 </span>
                                 {% else %}
                                 <span class="px-3 py-1 rounded-full text-xs font-semibold bg-red-500/10 text-red-400 border border-red-500/30 inline-flex items-center gap-1">
@@ -296,6 +348,9 @@
                                 </span>
                                 {% endif %}
                             {% endif %}
+                            <div class="text-[11px] text-slate-400 mt-1 verification-note" data-student="{{ rec.student.id }}">
+                                {{ rec.verification_note }}
+                            </div>
                         </td>
 
                         <!-- Manual Override Button -->
@@ -307,13 +362,89 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="7" class="px-4 py-8 text-center text-slate-500">
+                        <td colspan="9" class="px-4 py-8 text-center text-slate-500">
                             No enrolled students found for this course. Please enroll students in the Student Dataset.
                         </td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- Temporary Leave & Emergency Absence Monitor -->
+    <div class="bg-slate-800/50 border border-slate-700/60 rounded-2xl p-6 backdrop-blur-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+                <h2 class="text-lg font-bold text-white flex items-center gap-2">
+                    <i data-lucide="clock-3" class="w-5 h-5 text-emerald-400"></i>
+                    Temporary Leave &amp; Absence Monitor
+                </h2>
+                <p class="text-xs text-slate-400 mt-0.5">
+                    Students stepping out briefly are excused during their approved duration and verified upon returning.
+                </p>
+            </div>
+            <a href="{% url 'leave_request_portal' %}?session={{ session.id }}" class="px-3.5 py-2 rounded-xl bg-slate-700/60 hover:bg-slate-700 text-emerald-400 border border-emerald-500/30 text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-auto">
+                <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> Open Student Leave Portal
+            </a>
+        </div>
+
+        <!-- Quick Teacher Leave Entry Bar -->
+        <form id="quick-leave-form" class="grid grid-cols-1 md:grid-cols-4 gap-3 p-4 rounded-xl bg-slate-900/60 border border-slate-700/60">
+            <select id="ql-student" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500" required>
+                {% for rec in records %}
+                <option value="{{ rec.student.id }}">{{ rec.student.student_id }} — {{ rec.student.name }}</option>
+                {% endfor %}
+            </select>
+            <input type="text" id="ql-reason" value="Temporary Break / Medical" placeholder="Reason..." class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500" required>
+            <select id="ql-duration" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-emerald-500">
+                <option value="5">5 min duration</option>
+                <option value="10" selected>10 min duration</option>
+                <option value="15">15 min duration</option>
+                <option value="20">20 min duration</option>
+            </select>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5">
+                <i data-lucide="user-check" class="w-3.5 h-3.5"></i> Log Leave Request
+            </button>
+        </form>
+
+        <div class="space-y-2.5">
+            {% for lv in leave_requests %}
+            <div class="p-3.5 rounded-xl bg-slate-900/50 border border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="font-semibold text-sm text-white">{{ lv.student.name }}</span>
+                        <span class="text-xs font-mono text-slate-400">({{ lv.student.student_id }})</span>
+                        {% if lv.status == 'RETURNED' %}
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">Returned</span>
+                        {% elif lv.status == 'ACTIVE' %}
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">On Leave</span>
+                        {% elif lv.status == 'OVERDUE' %}
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30">Overdue</span>
+                        {% else %}
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-500/10 text-red-400 border border-red-500/30">Rejected</span>
+                        {% endif %}
+                    </div>
+                    <div class="text-xs text-slate-400 mt-1">
+                        {{ lv.reason }} • {{ lv.duration_minutes }}m • Left {{ lv.leave_time|date:"H:i" }} (Due back {{ lv.expected_return_time|date:"H:i" }})
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    {% if lv.status == 'ACTIVE' or lv.status == 'OVERDUE' %}
+                    <button type="button" onclick="updateLeaveStatus({{ lv.id }}, 'mark-returned')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer">
+                        Mark Returned
+                    </button>
+                    <button type="button" onclick="updateLeaveStatus({{ lv.id }}, 'reject')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-red-400 border border-red-500/30 text-xs font-medium cursor-pointer">
+                        Reject
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+            {% empty %}
+            <div class="text-center py-4 text-xs text-slate-400">
+                No temporary leave requests recorded for this session.
+            </div>
+            {% endfor %}
         </div>
     </div>
 
@@ -331,20 +462,20 @@
             Edit Capture Times
         </h3>
         <p class="text-xs text-slate-400 mt-1">
-            Specify the exact minutes of the class when camera takes short photo bursts.
+            Specify up to {{ max_checkpoints }} capture bursts as relative class minutes (e.g. 15,35,55,75) or exact clock times (e.g. 10:15,10:45,11:15,11:45).
         </p>
 
         <form id="edit-checkpoints-form" class="mt-5 space-y-4">
             <div>
                 <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">
-                    Checkpoint Minutes (Comma-Separated)
+                    Capture Schedule (Max {{ max_checkpoints }} • Minutes or HH:MM)
                 </label>
-                <input type="text" id="custom-minutes-input" value="{{ session.checkpoint_minutes }}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500" placeholder="e.g. 25,50,65 or 15,40,70" required>
-                <div class="flex items-center gap-2 mt-2">
-                    <span class="text-[11px] text-slate-400">Quick Presets:</span>
-                    <button type="button" onclick="document.getElementById('custom-minutes-input').value='25,50,65'" class="text-[11px] text-emerald-400 hover:underline">Default (25,50,65)</button>
-                    <button type="button" onclick="document.getElementById('custom-minutes-input').value='15,40,70'" class="text-[11px] text-emerald-400 hover:underline">Variant A (15,40,70)</button>
-                    <button type="button" onclick="document.getElementById('custom-minutes-input').value='20,40,60'" class="text-[11px] text-emerald-400 hover:underline">Variant B (20,40,60)</button>
+                <input type="text" id="custom-minutes-input" value="{{ session.checkpoint_minutes }}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-emerald-400 focus:outline-none focus:border-emerald-500" placeholder="e.g. 25,50,65 or 10:15,10:45,11:15,11:45" required>
+                <div class="flex items-center flex-wrap gap-2 mt-2">
+                    <span class="text-[11px] text-slate-400">Presets:</span>
+                    <button type="button" onclick="document.getElementById('custom-minutes-input').value='25,50,65'" class="text-[11px] text-emerald-400 hover:underline">Default 3 (25,50,65)</button>
+                    <button type="button" onclick="document.getElementById('custom-minutes-input').value='15,35,55,75'" class="text-[11px] text-emerald-400 hover:underline">4-Session (15,35,55,75)</button>
+                    <button type="button" onclick="document.getElementById('custom-minutes-input').value='10:15,10:45,11:15,11:45'" class="text-[11px] text-emerald-400 hover:underline">Clock HH:MM (10:15..11:45)</button>
                 </div>
             </div>
 
@@ -442,7 +573,7 @@
                 const checkpoints = data.checkpoints || [];
                 const records = data.attendance_records || [];
 
-                // Fill checkpoint cells
+                // Fill checkpoint cells & RFID / verification notes
                 records.forEach(rec => {
                     checkpoints.forEach(cp => {
                         const cell = document.querySelector(`.cp-status-badge[data-cp="${cp.checkpoint_number}"][data-student="${rec.student}"]`);
@@ -451,15 +582,33 @@
                                 cell.innerHTML = '<span class="text-xs text-slate-600 font-mono">-</span>';
                             } else {
                                 const details = rec.checkpoint_details || {};
-                                const isPresent = Object.entries(details).some(([k, v]) => k.startsWith(`CP${cp.checkpoint_number}`) && v === true);
-                                if (isPresent) {
+                                const cpVal = Object.entries(details).find(([k, _]) => k.startsWith(`CP${cp.checkpoint_number}_`));
+                                if (cpVal && cpVal[1] === true) {
                                     cell.innerHTML = '<span class="inline-flex items-center text-xs font-bold text-emerald-400"><i data-lucide="check" class="w-4 h-4 mr-0.5"></i> Present</span>';
+                                } else if (cpVal && cpVal[1] === 'ON_LEAVE') {
+                                    cell.innerHTML = '<span class="inline-flex items-center text-xs font-medium text-cyan-400"><i data-lucide="clock-3" class="w-3.5 h-3.5 mr-0.5"></i> Leave</span>';
                                 } else {
                                     cell.innerHTML = '<span class="inline-flex items-center text-xs text-slate-500"><i data-lucide="minus" class="w-3.5 h-3.5 mr-0.5"></i> Absent</span>';
                                 }
                             }
                         }
                     });
+
+                    const rfidEl = document.querySelector(`.rfid-badge[data-student="${rec.student}"]`);
+                    if (rfidEl) {
+                        if (rec.has_rfid_entry) {
+                            rfidEl.innerHTML = '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">Tapped</span>';
+                        } else if (data.rfid_active) {
+                            rfidEl.innerHTML = '<span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30">Missing</span>';
+                        } else {
+                            rfidEl.innerHTML = '<span class="text-xs text-slate-500">—</span>';
+                        }
+                    }
+
+                    const noteEl = document.querySelector(`.verification-note[data-student="${rec.student}"]`);
+                    if (noteEl) {
+                        noteEl.textContent = rec.verification_note || '';
+                    }
                 });
                 lucide.createIcons();
             });
@@ -467,12 +616,81 @@
 
     refreshRosterData();
 
+    // Simulated RFID Verification Controls
+    async function simulateRfid(mode) {
+        try {
+            const resp = await fetch(`/api/sessions/${sessionId}/simulate-rfid/`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({mode: mode})
+            });
+            const data = await resp.json();
+            if (resp.ok) {
+                showToast(data.status || 'Simulated RFID updated.', 'success');
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                showToast('Error updating RFID simulation: ' + JSON.stringify(data), 'error');
+            }
+        } catch (err) {
+            showToast('Network error: ' + err.message, 'error');
+        }
+    }
+
+    // Teacher Quick Leave Submission
+    const quickLeaveForm = document.getElementById('quick-leave-form');
+    if (quickLeaveForm) {
+        quickLeaveForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const studentId = document.getElementById('ql-student').value;
+            const reason = document.getElementById('ql-reason').value.trim() || 'Temporary Leave';
+            const duration = parseInt(document.getElementById('ql-duration').value, 10);
+            try {
+                const resp = await fetch('/api/leave-requests/', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        session: sessionId,
+                        student: Number(studentId),
+                        reason: reason,
+                        duration_minutes: duration
+                    })
+                });
+                if (resp.ok) {
+                    showToast('Temporary leave logged for student.', 'success');
+                    setTimeout(() => window.location.reload(), 600);
+                } else {
+                    const err = await resp.json();
+                    showToast('Error: ' + JSON.stringify(err), 'error');
+                }
+            } catch (err) {
+                showToast('Network error: ' + err.message, 'error');
+            }
+        });
+    }
+
+    async function updateLeaveStatus(leaveId, action) {
+        try {
+            const resp = await fetch(`/api/leave-requests/${leaveId}/${action}/`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'}
+            });
+            if (resp.ok) {
+                showToast('Leave status updated.', 'success');
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                showToast('Failed to update leave request.', 'error');
+            }
+        } catch (err) {
+            showToast('Network error: ' + err.message, 'error');
+        }
+    }
+
     // Trigger Checkpoint 5-second burst
     async function triggerCheckpoint(checkpointId) {
         const btn = document.getElementById(`trigger-btn-${checkpointId}`);
         const originalHtml = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = `<span class="animate-spin inline-block mr-1">⌛</span> Capturing 5s Burst...`;
+        btn.innerHTML = `Capturing 5s Burst...`;
 
         try {
             showToast("Triggering 5-second camera burst and AI face recognition...", "info", 5000);

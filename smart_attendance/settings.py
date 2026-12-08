@@ -108,6 +108,7 @@ REST_FRAMEWORK = {
 # Smart Attendance AI & Checkpoint Settings
 AI_MODELS_DIR = BASE_DIR / 'models'
 AUTO_START_SCHEDULER = False  # Keep False so camera captures only when explicitly triggered
+MAX_CHECKPOINTS_PER_SESSION = 4
 DEFAULT_CHECKPOINT_MINUTES = [25, 50, 65]
 DEFAULT_BURST_DURATION_SECONDS = 5
 DEFAULT_BURST_FPS = 2

@@ -1,5 +1,19 @@
 from rest_framework import serializers
-from .models import Student, StudentFaceSample, Course, ClassSession, Checkpoint, CheckpointDetection, AttendanceRecord, CameraConfig
+from .models import (
+    Student, StudentFaceSample, Course, ClassSession, Checkpoint,
+    CheckpointDetection, AttendanceRecord, CameraConfig,
+    RFIDEntryRecord, TemporaryLeaveRequest
+)
+
+
+def validate_schedule_string(value):
+    """Validates capture schedule string (1 to MAX_CHECKPOINTS_PER_SESSION entries)."""
+    probe = ClassSession()
+    try:
+        probe.parse_checkpoint_schedule(value)
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc))
+    return value
 
 class StudentFaceSampleSerializer(serializers.ModelSerializer):
     photo_url = serializers.SerializerMethodField()
@@ -105,19 +119,48 @@ class CheckpointSerializer(serializers.ModelSerializer):
         return None
 
 
+class RFIDEntryRecordSerializer(serializers.ModelSerializer):
+    student_id = serializers.CharField(source='student.student_id', read_only=True)
+    student_name = serializers.CharField(source='student.name', read_only=True)
+
+    class Meta:
+        model = RFIDEntryRecord
+        fields = [
+            'id', 'session', 'student', 'student_id', 'student_name',
+            'card_uid', 'tap_timestamp', 'is_simulated'
+        ]
+
+
+class TemporaryLeaveRequestSerializer(serializers.ModelSerializer):
+    student_id = serializers.CharField(source='student.student_id', read_only=True)
+    student_name = serializers.CharField(source='student.name', read_only=True)
+    session_code = serializers.CharField(source='session.session_code', read_only=True)
+
+    class Meta:
+        model = TemporaryLeaveRequest
+        fields = [
+            'id', 'session', 'session_code', 'student', 'student_id', 'student_name',
+            'reason', 'duration_minutes', 'leave_time', 'expected_return_time',
+            'actual_return_time', 'status', 'follow_up_scheduled', 'created_at'
+        ]
+        read_only_fields = ['expected_return_time', 'actual_return_time', 'status', 'follow_up_scheduled', 'created_at']
+
+
 class AttendanceRecordSerializer(serializers.ModelSerializer):
     student_id = serializers.CharField(source='student.student_id', read_only=True)
     student_name = serializers.CharField(source='student.name', read_only=True)
     student_roll = serializers.CharField(source='student.roll_number', read_only=True)
     student_photo = serializers.SerializerMethodField()
     effective_status = serializers.CharField(read_only=True)
+    has_rfid_entry = serializers.SerializerMethodField()
 
     class Meta:
         model = AttendanceRecord
         fields = [
             'id', 'student', 'student_id', 'student_name', 'student_roll',
             'student_photo', 'checkpoints_present_count', 'checkpoint_details',
-            'final_status', 'is_manually_overridden', 'override_status',
+            'final_status', 'verification_note', 'has_rfid_entry',
+            'is_manually_overridden', 'override_status',
             'override_reason', 'override_by', 'override_timestamp',
             'effective_status', 'last_evaluated_at'
         ]
@@ -126,6 +169,9 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
         if obj.student.photo:
             return obj.student.photo.url
         return None
+
+    def get_has_rfid_entry(self, obj):
+        return obj.session.rfid_entries.filter(student_id=obj.student_id).exists()
 
 
 class ClassSessionListSerializer(serializers.ModelSerializer):
@@ -142,6 +188,9 @@ class ClassSessionListSerializer(serializers.ModelSerializer):
             'checkpoint_minutes', 'statistics', 'created_at'
         ]
 
+    def validate_checkpoint_minutes(self, value):
+        return validate_schedule_string(value)
+
     def get_statistics(self, obj):
         return obj.get_attendance_statistics()
 
@@ -152,6 +201,9 @@ class ClassSessionDetailSerializer(serializers.ModelSerializer):
     instructor_name = serializers.CharField(source='course.instructor_name', read_only=True)
     checkpoints = CheckpointSerializer(many=True, read_only=True)
     attendance_records = AttendanceRecordSerializer(many=True, read_only=True)
+    rfid_entries = RFIDEntryRecordSerializer(many=True, read_only=True)
+    leave_requests = TemporaryLeaveRequestSerializer(many=True, read_only=True)
+    rfid_active = serializers.SerializerMethodField()
     statistics = serializers.SerializerMethodField()
     checkpoint_minutes_list = serializers.SerializerMethodField()
 
@@ -162,8 +214,15 @@ class ClassSessionDetailSerializer(serializers.ModelSerializer):
             'instructor_name', 'room', 'start_time', 'duration_minutes',
             'status', 'camera_type', 'camera_source', 'burst_duration_seconds',
             'burst_fps', 'checkpoint_minutes', 'checkpoint_minutes_list',
-            'checkpoints', 'attendance_records', 'statistics', 'notes', 'created_at'
+            'checkpoints', 'attendance_records', 'rfid_entries', 'leave_requests',
+            'rfid_active', 'statistics', 'notes', 'created_at'
         ]
+
+    def validate_checkpoint_minutes(self, value):
+        return validate_schedule_string(value)
+
+    def get_rfid_active(self, obj):
+        return obj.rfid_entries.exists()
 
     def get_statistics(self, obj):
         return obj.get_attendance_statistics()

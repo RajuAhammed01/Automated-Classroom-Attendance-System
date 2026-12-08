@@ -15,5 +15,9 @@ echo ======================================================================
 echo.
 
 start "" "http://127.0.0.1:8000/"
-"%~dp0.venv\Scripts\python.exe" manage.py runserver 0.0.0.0:8000
+if exist "%~dp0.venv\Scripts\python.exe" (
+    "%~dp0.venv\Scripts\python.exe" manage.py runserver 0.0.0.0:8000
+) else (
+    python manage.py runserver 0.0.0.0:8000
+)
 pause

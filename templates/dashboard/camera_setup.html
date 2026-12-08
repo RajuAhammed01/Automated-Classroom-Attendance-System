@@ -8,16 +8,11 @@
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-800">
         <div>
             <h1 class="text-2xl sm:text-3xl font-extrabold text-white flex items-center gap-3">
-                Classroom Hardware & Camera Configuration
+                Classroom Hardware &amp; Camera Configuration
             </h1>
             <p class="text-sm text-slate-400 mt-1">
-                Optimized setup guide for TP-Link Tapo C210 / C232 Wi-Fi IP cameras and edge processing laptops.
+                Configure and test your ESP32-WROVER-DEV camera, webcam, or RTSP classroom stream.
             </p>
-        </div>
-        <div class="flex items-center gap-2">
-            <span class="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-xs font-semibold">
-                Budget Target: ~৳2,500–৳3,000
-            </span>
         </div>
     </div>
 
@@ -27,36 +22,36 @@
             <div class="w-10 h-10 rounded-xl bg-cyan-500/10 text-cyan-400 flex items-center justify-center mb-3">
                 <i data-lucide="camera" class="w-5 h-5"></i>
             </div>
-            <h3 class="font-bold text-white text-base">Classroom IP Camera</h3>
-            <p class="text-xs text-slate-400 mt-1">TP-Link Tapo C210 (3MP/2K) or C232 (5MP)</p>
-            <div class="text-[11px] text-emerald-400 font-mono mt-3">High-res RTSP Stream over Wi-Fi</div>
+            <h3 class="font-bold text-white text-base">Classroom Camera</h3>
+            <p class="text-xs text-slate-400 mt-1">ESP32-WROVER-DEV (OV2640), Webcam, or RTSP</p>
+            <div class="text-[11px] text-emerald-400 font-mono mt-3">HTTP /capture &amp; :81/stream</div>
         </div>
 
         <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5">
             <div class="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center mb-3">
                 <i data-lucide="cpu" class="w-5 h-5"></i>
             </div>
-            <h3 class="font-bold text-white text-base">Processing Unit</h3>
-            <p class="text-xs text-slate-400 mt-1">Standard Laptop or Local Edge PC (CPU)</p>
-            <div class="text-[11px] text-emerald-400 font-mono mt-3">99% Less Compute (Burst Only)</div>
+            <h3 class="font-bold text-white text-base">Local AI Engine</h3>
+            <p class="text-xs text-slate-400 mt-1">OpenCV YuNet + SFace 128D Embeddings (CPU)</p>
+            <div class="text-[11px] text-emerald-400 font-mono mt-3">On-Demand &amp; Scheduled Bursts</div>
         </div>
 
         <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5">
             <div class="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center mb-3">
                 <i data-lucide="wifi" class="w-5 h-5"></i>
             </div>
-            <h3 class="font-bold text-white text-base">Network Layer</h3>
-            <p class="text-xs text-slate-400 mt-1">Local Wi-Fi Router or Mobile 4G/5G Hotspot</p>
-            <div class="text-[11px] text-emerald-400 font-mono mt-3">Zero Cloud Streaming Needed</div>
+            <h3 class="font-bold text-white text-base">Local Subnet</h3>
+            <p class="text-xs text-slate-400 mt-1">2.4 GHz Classroom Router or Mobile Hotspot</p>
+            <div class="text-[11px] text-emerald-400 font-mono mt-3">Runs Fully Offline on LAN</div>
         </div>
 
         <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5">
             <div class="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center mb-3">
                 <i data-lucide="maximize" class="w-5 h-5"></i>
             </div>
-            <h3 class="font-bold text-white text-base">Mount & Position</h3>
-            <p class="text-xs text-slate-400 mt-1">Wall mount at 7–8 ft height, angled downward</p>
-            <div class="text-[11px] text-emerald-400 font-mono mt-3">Clear Line-of-Sight Across Rows</div>
+            <h3 class="font-bold text-white text-base">Mount &amp; Position</h3>
+            <p class="text-xs text-slate-400 mt-1">Mounted ~2.2m high, angled ~15&deg; downward</p>
+            <div class="text-[11px] text-emerald-400 font-mono mt-3">Clear View Across Student Rows</div>
         </div>
     </div>
 
@@ -162,7 +157,7 @@
         const msg = document.getElementById('test-result-msg');
 
         btn.disabled = true;
-        btn.innerHTML = `<span class="animate-spin inline-block mr-1">⌛</span> Testing Connection...`;
+        btn.innerHTML = `Testing Connection...`;
         box.classList.add('hidden');
 
         try {

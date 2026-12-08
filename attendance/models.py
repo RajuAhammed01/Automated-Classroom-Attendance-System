@@ -229,23 +229,74 @@ class ClassSession(models.Model):
     def __str__(self):
         return f"{self.session_code} ({self.course.code}) - {self.status}"
 
+    def parse_checkpoint_schedule(self, schedule_str=None):
+        """
+        Parses teacher-configured capture schedule supporting:
+        - Relative class minutes: e.g. '25,50,65' or '15,35,55,75'
+        - Exact clock times (HH:MM): e.g. '10:15,10:45,11:15,11:45'
+        Enforces MAX_CHECKPOINTS_PER_SESSION (default: 4).
+        Returns list of (target_minute: int, scheduled_time: datetime) sorted chronologically.
+        """
+        import datetime as dt
+        raw = (schedule_str if schedule_str is not None else self.checkpoint_minutes) or ""
+        tokens = [t.strip() for t in raw.split(',') if t.strip()]
+        if not tokens:
+            raise ValueError("At least 1 capture session time is required.")
+
+        max_cps = getattr(settings, 'MAX_CHECKPOINTS_PER_SESSION', 4)
+        if len(tokens) > max_cps:
+            raise ValueError(f"Maximum {max_cps} capture sessions are allowed per class (received {len(tokens)}).")
+
+        base_start = self.start_time or timezone.now()
+        local_tz = timezone.get_current_timezone()
+        local_start = timezone.localtime(base_start, local_tz) if timezone.is_aware(base_start) else base_start
+
+        parsed = []
+        seen_keys = set()
+        for tok in tokens:
+            if ':' in tok:
+                parts = tok.split(':')
+                if len(parts) != 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+                    raise ValueError(f"Invalid HH:MM time format: '{tok}'. Use e.g. '10:15'.")
+                hh, mm = int(parts[0]), int(parts[1])
+                if not (0 <= hh <= 23 and 0 <= mm <= 59):
+                    raise ValueError(f"Hour/minute out of range in '{tok}'.")
+                scheduled_local = local_start.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                if timezone.is_aware(base_start) and timezone.is_naive(scheduled_local):
+                    scheduled_dt = timezone.make_aware(scheduled_local, local_tz)
+                else:
+                    scheduled_dt = scheduled_local
+                minute_offset = max(0, int(round((scheduled_dt - base_start).total_seconds() / 60.0)))
+                key = ('time', hh, mm)
+            elif tok.isdigit():
+                minute_offset = int(tok)
+                scheduled_dt = base_start + timezone.timedelta(minutes=minute_offset)
+                key = ('min', minute_offset)
+            else:
+                raise ValueError(f"Invalid capture schedule entry: '{tok}'. Use minutes (e.g. 25) or HH:MM (e.g. 10:15).")
+
+            if key not in seen_keys:
+                seen_keys.add(key)
+                parsed.append((minute_offset, scheduled_dt))
+
+        parsed.sort(key=lambda item: item[1])
+        return parsed
+
     def get_checkpoint_minutes_list(self):
         """
-        Returns sorted list of target minutes, e.g. [25, 50, 65]
+        Returns sorted list of target minutes (capped to MAX_CHECKPOINTS_PER_SESSION).
         """
         try:
-            minutes = [int(x.strip()) for x in self.checkpoint_minutes.split(',') if x.strip().isdigit()]
-            return sorted(list(set(minutes)))
+            return [m for m, _ in self.parse_checkpoint_schedule()]
         except Exception:
             return [25, 50, 65]
 
     def create_or_sync_checkpoints(self):
         """
-        Ensures Checkpoint objects exist for each configured target minute.
+        Ensures Checkpoint objects exist for each configured capture session (max 4).
         """
-        target_minutes = self.get_checkpoint_minutes_list()
-        for idx, minute in enumerate(target_minutes, start=1):
-            scheduled_at = self.start_time + timezone.timedelta(minutes=minute)
+        schedule = self.parse_checkpoint_schedule()
+        for idx, (minute, scheduled_at) in enumerate(schedule, start=1):
             Checkpoint.objects.get_or_create(
                 session=self,
                 checkpoint_number=idx,
@@ -258,13 +309,26 @@ class ClassSession(models.Model):
 
     def evaluate_attendance(self):
         """
-        Applies Core Business Rules:
-        - Present in 2 or 3 checkpoints -> Marked 'PRESENT'
-        - Present in 1 checkpoint -> Marked 'FLAGGED' (partial attendance / late arrival / bunked early)
-        - Present in 0 checkpoints -> Marked 'ABSENT'
+        Evaluates session attendance across 1-4 configured checkpoints, integrating:
+        1. Multi-session dynamic presence thresholds (up to 4 capture sessions)
+        2. Approved TemporaryLeaveRequest excuses & automatic return reconciliation
+        3. Simulated RFID entry cross-verification (Verified vs Needs Review / Proxy Alert)
         """
+        now = timezone.now()
         students = self.course.students.all()
-        checkpoints = self.checkpoints.all().order_by('checkpoint_number')
+        checkpoints = list(self.checkpoints.all().order_by('checkpoint_number'))
+        total_cps = len(checkpoints)
+
+        # Preload simulated RFID entries for this session (if any exist)
+        rfid_student_ids = set(
+            self.rfid_entries.values_list('student_id', flat=True)
+        )
+        rfid_active = len(rfid_student_ids) > 0
+
+        # Preload leave requests for this session
+        leaves_by_student = {}
+        for lv in self.leave_requests.exclude(status='REJECTED').order_by('leave_time'):
+            leaves_by_student.setdefault(lv.student_id, []).append(lv)
 
         for student in students:
             record, _ = AttendanceRecord.objects.get_or_create(
@@ -272,35 +336,102 @@ class ClassSession(models.Model):
                 student=student
             )
 
-            # Check presence in each checkpoint
+            student_leaves = leaves_by_student.get(student.id, [])
             cp_results = {}
-            present_count = 0
+            detected_count = 0
+            excused_count = 0
+            detection_times = []
 
             for cp in checkpoints:
-                # Student is present if there is at least one verified detection in this checkpoint
-                is_present_in_cp = cp.detections.filter(student=student).exists()
+                det_qs = cp.detections.filter(student=student)
+                is_present_in_cp = det_qs.exists()
+                cp_time = cp.executed_at or cp.scheduled_time
                 cp_key = f"CP{cp.checkpoint_number}_{cp.target_minute}m"
-                cp_results[cp_key] = is_present_in_cp
-                if is_present_in_cp:
-                    present_count += 1
 
-            record.checkpoints_present_count = present_count
+                if is_present_in_cp:
+                    cp_results[cp_key] = True
+                    detected_count += 1
+                    first_det = det_qs.order_by('detected_at').first()
+                    detection_times.append(first_det.detected_at if first_det else cp_time)
+                else:
+                    # Check if missed checkpoint occurred while student had an active/approved temporary leave
+                    on_leave = any(
+                        lv.leave_time <= cp_time <= lv.expected_return_time
+                        for lv in student_leaves
+                    )
+                    if on_leave:
+                        cp_results[cp_key] = "ON_LEAVE"
+                        excused_count += 1
+                    else:
+                        cp_results[cp_key] = False
+
+            # Reconcile temporary leave statuses (RETURNED vs OVERDUE)
+            on_valid_leave = False
+            for lv in student_leaves:
+                returned_det = next((dt for dt in detection_times if dt > lv.leave_time), None)
+                if returned_det is not None:
+                    if lv.status != 'RETURNED':
+                        lv.status = 'RETURNED'
+                        lv.actual_return_time = returned_det
+                        lv.save(update_fields=['status', 'actual_return_time'])
+                elif lv.status == 'ACTIVE':
+                    if now <= lv.expected_return_time:
+                        on_valid_leave = True
+                    else:
+                        lv.status = 'OVERDUE'
+                        lv.save(update_fields=['status'])
+
+            effective_present = detected_count + excused_count
+            record.checkpoints_present_count = detected_count
             record.checkpoint_details = cp_results
 
-            # Apply Attendance Threshold Rules
-            # For single-checkpoint / quick-capture sessions, 1 detection = PRESENT.
-            # For multi-checkpoint sessions (2+ checkpoints), 2+ = PRESENT, 1 = FLAGGED.
-            total_cps = checkpoints.count()
+            # Dynamic presence threshold across 1 to 4 configured sessions
             if total_cps <= 1:
-                auto_status = 'PRESENT' if present_count >= 1 else 'ABSENT'
-            elif present_count >= 2:
-                auto_status = 'PRESENT'
-            elif present_count == 1:
-                auto_status = 'FLAGGED'
+                face_ok = effective_present >= 1
+                face_partial = False
+            elif total_cps == 2:
+                face_ok = effective_present >= 2
+                face_partial = effective_present == 1
+            elif total_cps == 3:
+                face_ok = effective_present >= 2
+                face_partial = effective_present == 1
+            else:  # 4 sessions
+                face_ok = effective_present >= 3
+                face_partial = 1 <= effective_present <= 2
+
+            # Cross-verify against simulated RFID entry records when present
+            if rfid_active:
+                rfid_tapped = student.id in rfid_student_ids
+                record.checkpoint_details['rfid_tapped'] = rfid_tapped
+
+                if rfid_tapped and face_ok:
+                    auto_status = 'PRESENT'
+                    note = "Verified: RFID entry + classroom face"
+                elif rfid_tapped and (face_partial or on_valid_leave):
+                    auto_status = 'FLAGGED'
+                    note = "On temporary leave (pending return check)" if on_valid_leave else "Needs Review: RFID entry with partial face presence"
+                elif rfid_tapped and not face_ok:
+                    auto_status = 'FLAGGED'
+                    note = "Needs Review: RFID entry recorded, face not detected (Possible Proxy)"
+                elif not rfid_tapped and (face_ok or face_partial):
+                    auto_status = 'FLAGGED'
+                    note = "Needs Review: Face detected in class without initial RFID entry"
+                else:
+                    auto_status = 'ABSENT'
+                    note = ""
             else:
-                auto_status = 'ABSENT'
+                if face_ok:
+                    auto_status = 'PRESENT'
+                    note = "Verified across capture sessions"
+                elif face_partial or on_valid_leave:
+                    auto_status = 'FLAGGED'
+                    note = "On temporary leave (pending return check)" if on_valid_leave else "Needs Review: Partial session presence"
+                else:
+                    auto_status = 'ABSENT'
+                    note = ""
 
             record.final_status = auto_status
+            record.verification_note = note
             record.save()
 
     def get_attendance_statistics(self):
@@ -400,6 +531,7 @@ class AttendanceRecord(models.Model):
     checkpoints_present_count = models.IntegerField(default=0)
     checkpoint_details = models.JSONField(default=dict, help_text='{"CP1_25m": true, "CP2_50m": true, "CP3_65m": false}')
     final_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ABSENT')
+    verification_note = models.CharField(max_length=255, blank=True, default='')
 
     # Teacher manual override fields
     is_manually_overridden = models.BooleanField(default=False)
@@ -439,3 +571,63 @@ class CameraConfig(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.room_number})"
+
+
+class RFIDEntryRecord(models.Model):
+    """
+    Simulated (dummy) RFID classroom entry records used as initial entry reference
+    to cross-verify against camera-based facial recognition. No physical RFID hardware required.
+    """
+    session = models.ForeignKey(ClassSession, on_delete=models.CASCADE, related_name='rfid_entries')
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='rfid_entries')
+    card_uid = models.CharField(max_length=50, blank=True, help_text="Simulated RFID tag UID")
+    tap_timestamp = models.DateTimeField(default=timezone.now)
+    is_simulated = models.BooleanField(default=True)
+
+    class Meta:
+        unique_together = ['session', 'student']
+        ordering = ['tap_timestamp']
+
+    def save(self, *args, **kwargs):
+        if not self.card_uid and self.student_id:
+            self.card_uid = f"SIM-RFID-{self.student.student_id}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.student.student_id} RFID Entry ({self.session.session_code})"
+
+
+class TemporaryLeaveRequest(models.Model):
+    """
+    Student temporary classroom leave / emergency absence request with expected duration.
+    Accommodates short legitimate absences and triggers return verification.
+    """
+    STATUS_CHOICES = [
+        ('ACTIVE', 'Currently on Leave'),
+        ('RETURNED', 'Returned & Verified'),
+        ('OVERDUE', 'Exceeded Duration (Unverified)'),
+        ('REJECTED', 'Rejected by Teacher'),
+    ]
+
+    session = models.ForeignKey(ClassSession, on_delete=models.CASCADE, related_name='leave_requests')
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='leave_requests')
+    reason = models.CharField(max_length=200, default="Temporary Leave")
+    duration_minutes = models.IntegerField(default=10)
+    leave_time = models.DateTimeField(default=timezone.now)
+    expected_return_time = models.DateTimeField()
+    actual_return_time = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVE')
+    follow_up_scheduled = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-leave_time']
+
+    def save(self, *args, **kwargs):
+        if not self.expected_return_time:
+            base = self.leave_time or timezone.now()
+            self.expected_return_time = base + timezone.timedelta(minutes=self.duration_minutes)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.student.student_id} Leave ({self.duration_minutes}m) - {self.status}"

@@ -7,6 +7,7 @@ router = DefaultRouter()
 router.register(r'sessions', api_views.ClassSessionViewSet, basename='api_session')
 router.register(r'students', api_views.StudentViewSet, basename='api_student')
 router.register(r'courses', api_views.CourseViewSet, basename='api_course')
+router.register(r'leave-requests', api_views.TemporaryLeaveRequestViewSet, basename='api_leave_request')
 
 urlpatterns = [
     # Teacher Dashboard Web Pages
@@ -14,6 +15,7 @@ urlpatterns = [
     path('sessions/', web_views.sessions_list, name='sessions_list'),
     path('sessions/<int:session_id>/', web_views.session_detail, name='session_detail'),
     path('students/', web_views.students_list, name='students_list'),
+    path('leave-request/', web_views.leave_request_portal, name='leave_request_portal'),
     path('camera-setup/', web_views.camera_setup, name='camera_setup'),
 
     # REST APIs
@@ -23,5 +25,6 @@ urlpatterns = [
     path('api/attendance/<int:record_id>/override/', api_views.ManualAttendanceOverrideView.as_view(), name='api_attendance_override'),
     path('api/camera/test/', api_views.CameraTestView.as_view(), name='api_camera_test'),
     path('api/camera/config/', api_views.CameraConfigView.as_view(), name='api_camera_config'),
+    path('api/camera/discover/', api_views.CameraDiscoverView.as_view(), name='api_camera_discover'),
     path('api/camera/instant-capture/', api_views.InstantCameraCaptureView.as_view(), name='api_instant_capture'),
 ]
