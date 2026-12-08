@@ -604,6 +604,7 @@ class SimpleCameraAndAttendanceFlowTests(TestCase):
             face_engine.detect_faces = original_detect
             face_engine.extract_embedding = original_extract
 
+    @override_settings(DEBUG=True)
     def test_unreachable_explicit_http_camera_returns_error(self):
         from attendance.camera_service import CameraService
         original_fetch = CameraService._fetch_http_snapshot
